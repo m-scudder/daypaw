@@ -1,0 +1,82 @@
+"""CLI commands in child processes (each installs the network guard) against a temp folder."""
+
+import json
+import os
+import plistlib
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from daypaw.service import build_plist, launcher_script
+from daypaw.store import Store
+from tests.fakes import ts
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class CLITests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.data = Path(self.dir.name)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def cli(self, *args):
+        env = dict(os.environ, DAYPAW_DATA_DIR=str(self.data), PYTHONPATH=str(ROOT))
+        return subprocess.run([sys.executable, "-m", "daypaw", *args], cwd=ROOT, env=env,
+                              capture_output=True, text=True, timeout=60)
+
+    def seed(self):
+        store = Store(self.data / "daypaw.db")
+        start = ts(2026, 3, 2, 12)
+        store.open_session(start, start + 1800, "Editor", "plan.md", "active")
+        store.open_session(start + 1800, start + 2400, "Browser", "Secret project", "active")
+        store.close()
+        (self.data / "config.json").write_text(json.dumps({"excluded_title_keywords": ["secret"]}))
+
+    def test_today_on_empty_database(self):
+        res = self.cli("today")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("No active time", res.stdout)
+        self.assertTrue((self.data / "config.json").exists())
+
+    def test_today_and_digest_apply_exclusions(self):
+        self.seed()
+        for cmd in (["today", "--date", "2026-03-02"], ["digest", "--date", "2026-03-02"],
+                    ["summarize", "--dry-run", "--date", "2026-03-02"]):
+            with self.subTest(cmd=cmd):
+                res = self.cli(*cmd)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn("Editor", res.stdout)
+                self.assertNotIn("Secret", res.stdout)
+
+    def test_pause_and_resume(self):
+        self.assertEqual(self.cli("pause").returncode, 0)
+        self.assertTrue((self.data / "pause").exists())
+        self.assertEqual(self.cli("resume").returncode, 0)
+        self.assertFalse((self.data / "pause").exists())
+
+    def test_bad_date(self):
+        res = self.cli("today", "--date", "March")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("YYYY-MM-DD", res.stderr)
+
+    def test_invalid_config_is_reported(self):
+        (self.data / "config.json").write_text("{nope")
+        res = self.cli("today")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("not valid JSON", res.stderr)
+
+    def test_plist_and_launcher_content(self):
+        plist = plistlib.loads(build_plist("/usr/bin/python3", self.data))
+        self.assertEqual(plist["ProgramArguments"][-1], "run")
+        self.assertTrue(plist["KeepAlive"])
+        self.assertIn(str(ROOT), plist["EnvironmentVariables"]["PYTHONPATH"])
+        self.assertIn('-m daypaw "$@"', launcher_script("/usr/bin/python3"))
+
+
+if __name__ == "__main__":
+    unittest.main()

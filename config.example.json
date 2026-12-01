@@ -1,0 +1,11 @@
+{
+  "excluded_apps": ["1Password", "Keychain Access", "KeePass.exe"],
+  "excluded_title_keywords": ["incognito", "private browsing", "bank"],
+  "summary": {
+    "ollama_host": "127.0.0.1",
+    "ollama_port": 11434,
+    "model": "auto",
+    "start_ollama_if_needed": true,
+    "include_titles": true
+  }
+}

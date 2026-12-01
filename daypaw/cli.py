@@ -1,0 +1,435 @@
+"""Command line: python -m daypaw <command>  (or just `daypaw <command>` after install)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import sys
+import time
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Optional
+
+from . import netguard, __version__
+from .paths import Paths
+
+LOG_MAX_BYTES = 1_000_000
+
+
+def _parse_day(text: Optional[str]) -> date:
+    if not text or text == "today":
+        return date.today()
+    if text == "yesterday":
+        return date.today() - timedelta(days=1)
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise SystemExit(f"daypaw: --date must be YYYY-MM-DD, 'today' or 'yesterday', not {text!r}")
+
+
+def _say(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def _file_logger(path: Path):
+    try:
+        if path.exists() and path.stat().st_size > LOG_MAX_BYTES:
+            os.replace(path, path.with_suffix(".log.old"))
+    except OSError:
+        pass
+    to_tty = sys.stderr is not None and sys.stderr.isatty()
+
+    def log(message: str) -> None:
+        line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {message}"
+        try:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
+        if to_tty:
+            print(line, file=sys.stderr, flush=True)
+
+    return log
+
+
+def _open_report_inputs(paths: Paths):
+    from .config import ConfigError, load_config
+    from .store import Store
+
+    try:
+        cfg = load_config(paths.config)
+    except ConfigError as e:
+        raise SystemExit(f"daypaw: {e}")
+    return Store(paths.db), cfg
+
+
+# -- commands ----------------------------------------------------------------
+
+def cmd_run(args, paths: Paths) -> int:
+    netguard.install(netguard.OFFLINE, ["/usr/bin/osascript"])
+    from .adapters import UnsupportedPlatform, get_adapter
+    from .config import ConfigWatcher
+    from .recorder import Recorder
+    from .service import AlreadyRunning, SingleInstance
+    from .store import Store
+
+    log = _file_logger(paths.log)
+    try:
+        lock = SingleInstance(paths.lock).acquire()
+    except AlreadyRunning as e:
+        _say(f"daypaw: {e}")
+        return 1
+    try:
+        try:
+            adapter = get_adapter()
+        except (UnsupportedPlatform, Exception) as e:
+            log(f"Cannot start: {e}")
+            _say(f"daypaw: {e}")
+            return 1
+        stop = {"flag": False}
+
+        def _stop(*_):
+            stop["flag"] = True
+
+        signal.signal(signal.SIGTERM, _stop)
+        signal.signal(signal.SIGINT, _stop)
+        store = Store(paths.db)
+        recorder = Recorder(adapter, store, ConfigWatcher(paths.config), paths.pause,
+                            status_path=paths.status, log=log)
+        recorder.run(interval=args.interval, should_stop=lambda: stop["flag"])
+        store.close()
+        return 0
+    finally:
+        lock.release()
+
+
+def cmd_today(args, paths: Paths) -> int:
+    netguard.install(netguard.OFFLINE)
+    from .report import build_day_report, format_today
+
+    store, cfg = _open_report_inputs(paths)
+    report = build_day_report(store, cfg, _parse_day(args.date))
+    print(format_today(report, max_titles=0 if args.all else args.titles))
+    return 0
+
+
+def cmd_digest(args, paths: Paths) -> int:
+    netguard.install(netguard.OFFLINE, _git_allow())
+    from .report import SYSTEM_PROMPT, build_day_report, build_summary_prompt
+
+    store, cfg = _open_report_inputs(paths)
+    day = _parse_day(args.date)
+    report = build_day_report(store, cfg, day)
+    include_titles = not args.no_titles and bool(cfg.summary.get("include_titles", True))
+    coding = _coding(report, cfg, paths, day == date.today())
+    print(SYSTEM_PROMPT + "\n\n" + build_summary_prompt(report, include_titles=include_titles, coding=coding))
+    return 0
+
+
+def cmd_summarize(args, paths: Paths) -> int:
+    from .llm import find_ollama
+    from .report import SYSTEM_PROMPT, build_day_report, build_summary_prompt, title_coverage
+
+    if args.dry_run:
+        netguard.install(netguard.OFFLINE, _git_allow())
+    else:
+        netguard.install(netguard.LOOPBACK, [p for p in [find_ollama()] if p] + _git_allow())
+    from .llm import LLMError, summarize
+
+    store, cfg = _open_report_inputs(paths)
+    day = _parse_day(args.date)
+    report = build_day_report(store, cfg, day)
+    if not report.active_seconds:
+        print(f"No active time recorded for {day.isoformat()}; nothing to summarize.")
+        return 0
+    include_titles = not args.no_titles and bool(cfg.summary.get("include_titles", True))
+    prompt = build_summary_prompt(report, include_titles=include_titles,
+                                  coding=_coding(report, cfg, paths, day == date.today()))
+    coverage = title_coverage(report)
+    if include_titles and coverage < 50:
+        _say(f"Note: window titles are known for only {coverage}% of this day's active time, so "
+             "the summary can name apps but not much about what you did in them. "
+             "Run `daypaw status` to check permissions.")
+    if args.dry_run:
+        print("This exact text would be sent to the local model (nothing is sent in --dry-run):\n")
+        print(prompt)
+        return 0
+    try:
+        model, text = summarize(prompt, SYSTEM_PROMPT, cfg.summary, args.model, log=_say)
+    except LLMError as e:
+        _say(f"daypaw: {e}")
+        return 1
+    from .report import tidy_summary
+
+    text = tidy_summary(text)
+    print(f"DayPaw summary · {day.strftime('%A %d %b %Y')} · {model} (local)\n")
+    print(text)
+    if not args.no_save:
+        _save_summary(cfg, store, paths, day, model, text)
+    return 0
+
+
+def _save_summary(cfg, store, paths: Paths, day, model: str, text: str) -> None:
+    """Put the summary just shown into that day's Obsidian note."""
+    from .obsidian import VaultError, export_day, notes_dir
+
+    if not cfg.obsidian.get("enabled", True):
+        return
+    try:
+        status = export_day(store, cfg, day, summarizer=lambda prompt, system: (model, text),
+                            in_progress=day >= date.today(), force=True,
+                            log=_file_logger(paths.log), git_cache=paths.root / "repos.json")
+    except VaultError as e:
+        _say(f"\nNot saved to Obsidian: {e}")
+        return
+    except OSError as e:
+        _say(f"\nNot saved to Obsidian: {e.strerror or e}")
+        return
+    if status:
+        print(f"\nSaved to {notes_dir(cfg.obsidian) / (day.isoformat() + '.md')}")
+    else:
+        _say("\nNot saved to Obsidian: a note with that name exists that DayPaw didn't write.")
+
+
+def _git_allow() -> list:
+    from .gitwork import find_git
+
+    return [p for p in [find_git()] if p]
+
+
+def _coding(report, cfg, paths: Paths, today: bool):
+    from .gitwork import for_report
+
+    return for_report(report, cfg, cache_path=paths.root / "repos.json", with_uncommitted=today)
+
+
+def cmd_export(args, paths: Paths) -> int:
+    from .llm import find_ollama
+
+    netguard.install(netguard.LOOPBACK, [p for p in [find_ollama()] if p] + _git_allow())
+    from .llm import summarize
+    from .obsidian import VaultError, export_day, export_days, notes_dir
+
+    log = _file_logger(paths.log)
+    store, cfg = _open_report_inputs(paths)
+    if not cfg.obsidian.get("enabled", True):
+        print('Obsidian export is turned off ("obsidian": {"enabled": false} in config.json).')
+        return 0
+    summarizer = None
+    if not args.no_summary:
+        def summarizer(prompt, system):
+            return summarize(prompt, system, cfg.summary, args.model, log=log)
+    try:
+        if args.date:
+            day = _parse_day(args.date)
+            status = export_day(store, cfg, day, summarizer=summarizer,
+                                in_progress=day >= date.today(), force=True, log=log,
+                                git_cache=paths.root / "repos.json")
+            if status is None:
+                print(f"Nothing written for {day.isoformat()} (no active time, or the file isn't DayPaw's).")
+        else:
+            export_days(store, cfg, date.today(), summarizer=summarizer, log=log,
+                        git_cache=paths.root / "repos.json")
+    except VaultError as e:
+        log(str(e))
+        _say(f"daypaw: {e}")
+        return 1
+    except PermissionError:
+        msg = (f"macOS blocked access to {notes_dir(cfg.obsidian)}. Allow this app (Terminal, or "
+               "Python for the background job) under System Settings > Privacy & Security > "
+               "Files and Folders or Full Disk Access.")
+        log(msg)
+        _say(f"daypaw: {msg}")
+        return 1
+    if sys.stdout.isatty():
+        print(f"Daily notes are in {notes_dir(cfg.obsidian)}")
+    return 0
+
+
+def cmd_pause(args, paths: Paths) -> int:
+    netguard.install(netguard.OFFLINE)
+    paths.pause.touch()
+    print(f"Paused. DayPaw records nothing while {paths.pause} exists. Run `daypaw resume` to continue.")
+    return 0
+
+
+def cmd_resume(args, paths: Paths) -> int:
+    netguard.install(netguard.OFFLINE)
+    try:
+        paths.pause.unlink()
+        print("Resumed. Recording continues within 5 seconds.")
+    except FileNotFoundError:
+        print("DayPaw was not paused.")
+    return 0
+
+
+def cmd_status(args, paths: Paths) -> int:
+    netguard.install(netguard.OFFLINE, ["/bin/launchctl"])
+    from .adapters.base import problem_help
+    from .obsidian import notes_dir, sync_problem, vault_dir
+    from .service import EXPORT_LABEL, mac_is_loaded, recorder_running
+
+    running = recorder_running(paths.lock)
+    print(f"DayPaw {__version__}")
+    print(f"Data folder:   {paths.root}")
+    print(f"Recorder:      {'running' if running else 'not running'}")
+    if sys.platform == "darwin":
+        print(f"Login item:    {'installed' if mac_is_loaded() else 'not installed (run: daypaw install)'}")
+    print(f"Paused:        {'yes' if paths.pause.exists() else 'no'}")
+    try:
+        from .config import load_config
+
+        ob = load_config(paths.config, create=False).obsidian
+        if not ob.get("enabled", True):
+            print("Obsidian:      off")
+        else:
+            problem = sync_problem(vault_dir(ob))
+            sched = (" (every 30 min)" if sys.platform == "darwin" and mac_is_loaded(EXPORT_LABEL)
+                     else " (run: daypaw export)")
+            if problem and ob.get("allow_synced_vault") is True:
+                print(f"Obsidian:      {notes_dir(ob)}{sched}")
+                print(f"               synced off this Mac ({problem}); allowed in config.json")
+            else:
+                print(f"Obsidian:      {notes_dir(ob)}" + (f"  REFUSED: {problem}" if problem else sched))
+    except Exception:
+        pass
+    try:
+        status = json.loads(paths.status.read_text(encoding="utf-8"))
+        age = int(time.time()) - int(status.get("last_tick_utc", 0))
+        print(f"Last tick:     {age}s ago ({status.get('last_result')})")
+        problems = status.get("problems") or []
+        for code in problems:
+            print("Permission:    " + problem_help(code))
+        if not problems and running:
+            print("Permissions:   OK (app, window title and idle time readable)")
+    except (OSError, ValueError):
+        print("Last tick:     none yet")
+    print("Network:       DayPaw itself makes none (offline guard; summaries use Ollama on 127.0.0.1 only)")
+    return 0
+
+
+def cmd_check(args, paths: Paths) -> int:
+    """One live reading to test permissions. Prints whether each value is readable, never the values."""
+    netguard.install(netguard.OFFLINE, ["/usr/bin/osascript"])
+    from .adapters import AdapterError, UnsupportedPlatform, get_adapter
+    from .adapters.base import problem_help
+
+    try:
+        sample = get_adapter().sample(int(time.time()))
+    except (UnsupportedPlatform, AdapterError) as e:
+        print(f"Cannot read the active window: {e}")
+        return 1
+    print(f"App name:     {'readable' if sample.app and sample.app != 'unknown' else 'not readable'}")
+    print(f"Window title: {'readable' if sample.title else 'empty or not readable'}")
+    print(f"Idle time:    readable ({int(sample.idle_seconds)}s since last input)")
+    for code in sample.problems:
+        print(problem_help(code))
+    return 0
+
+
+def cmd_permissions(args, paths: Paths) -> int:
+    """macOS: open the Accessibility pane and show what to add."""
+    netguard.install(netguard.OFFLINE, ["/usr/bin/open"])
+    from .adapters.base import permission_target
+
+    if sys.platform != "darwin":
+        print("No permissions are needed on this platform.")
+        return 0
+    import subprocess
+
+    subprocess.run(["/usr/bin/open",
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"])
+    print("System Settings > Accessibility is open. Click +, press Cmd+Shift+G, paste this, choose Open:")
+    print(f"  {permission_target()}")
+    print("Then make sure its switch is on. DayPaw picks it up within a few seconds.")
+    return 0
+
+
+def cmd_install(args, paths: Paths) -> int:
+    from . import service
+
+    if sys.platform == "darwin":
+        netguard.install(netguard.OFFLINE, [service.LAUNCHCTL])
+        notes = service.install_mac(paths.root)
+    elif sys.platform == "win32":
+        netguard.install(netguard.OFFLINE, [service.windows_pythonw()])
+        notes = service.install_windows(paths.root)
+    else:
+        raise SystemExit("daypaw: install supports macOS and Windows only")
+    from .config import load_config
+
+    load_config(paths.config)  # create default config.json now
+    for n in notes:
+        print(n)
+    print(f"Data folder: {paths.root}")
+    return 0
+
+
+def cmd_uninstall(args, paths: Paths) -> int:
+    from . import service
+
+    if sys.platform == "darwin":
+        netguard.install(netguard.OFFLINE, [service.LAUNCHCTL])
+        notes = service.uninstall_mac()
+    elif sys.platform == "win32":
+        netguard.install(netguard.OFFLINE)
+        notes = service.uninstall_windows()
+    else:
+        notes = ["Nothing to uninstall on this platform."]
+    for n in notes:
+        print(n)
+    print(f"Your data is kept in {paths.root}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="daypaw", description="Private, local-only activity logger.")
+    p.add_argument("--data-dir", help="folder for the database, config.json and pause file")
+    p.add_argument("--version", action="version", version=f"DayPaw {__version__}")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    r = sub.add_parser("run", help="record activity every 5 seconds (foreground)")
+    r.add_argument("--interval", type=float, default=5.0, help=argparse.SUPPRESS)
+    r.set_defaults(func=cmd_run)
+
+    t = sub.add_parser("today", help="active time by app and title for a day")
+    t.add_argument("--date", help="YYYY-MM-DD, 'today' (default) or 'yesterday'")
+    t.add_argument("--titles", type=int, default=20, help="number of titles to show (default 20)")
+    t.add_argument("--all", action="store_true", help="show every title")
+    t.set_defaults(func=cmd_today)
+
+    d = sub.add_parser("digest", help="print the day's privacy-filtered digest and prompt (no model)")
+    d.add_argument("--date")
+    d.add_argument("--no-titles", action="store_true", help="leave window titles out")
+    d.set_defaults(func=cmd_digest)
+
+    s = sub.add_parser("summarize", help="end-of-day summary from your local Ollama model")
+    s.add_argument("--date")
+    s.add_argument("--model", help="Ollama model name (default: best installed local model)")
+    s.add_argument("--no-titles", action="store_true", help="send app names only, no window titles")
+    s.add_argument("--dry-run", action="store_true", help="show exactly what would be sent, send nothing")
+    s.add_argument("--no-save", action="store_true", help="print only; don't write it into the Obsidian note")
+    s.set_defaults(func=cmd_summarize)
+
+    e = sub.add_parser("export", help="write daily notes to the Obsidian vault (runs every 30 min after install)")
+    e.add_argument("--date", help="rewrite one day's note: YYYY-MM-DD, 'today' or 'yesterday'")
+    e.add_argument("--model", help="Ollama model name (default: as in config.json)")
+    e.add_argument("--no-summary", action="store_true", help="skip the model summary")
+    e.set_defaults(func=cmd_export)
+
+    sub.add_parser("pause", help="stop recording until `resume`").set_defaults(func=cmd_pause)
+    sub.add_parser("resume", help="continue recording").set_defaults(func=cmd_resume)
+    sub.add_parser("status", help="is the recorder running, permissions").set_defaults(func=cmd_status)
+    sub.add_parser("check", help="test OS permissions with one reading (values not shown)").set_defaults(func=cmd_check)
+    sub.add_parser("permissions", help="macOS: open the Accessibility settings DayPaw needs").set_defaults(func=cmd_permissions)
+    sub.add_parser("install", help="start recording at login, now and on every login").set_defaults(func=cmd_install)
+    sub.add_parser("uninstall", help="stop recording at login (keeps your data)").set_defaults(func=cmd_uninstall)
+    return p
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    paths = Paths(Path(args.data_dir).expanduser() if args.data_dir else None)
+    return int(args.func(args, paths) or 0)

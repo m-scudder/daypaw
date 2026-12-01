@@ -1,0 +1,112 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from daypaw.adapters.base import NO_ACCESSIBILITY, AdapterError
+from daypaw.config import ConfigWatcher
+from daypaw.models import IDLE
+from daypaw.recorder import ADAPTER_ERROR, CONFIG_ERROR, EXCLUDED, PAUSED, RECORDED, Recorder
+from daypaw.store import Store
+from tests.fakes import UTC, FakeClock, ScriptedAdapter, rows, ts
+
+T0 = ts(2026, 3, 2, 14)
+
+
+class RecorderTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.dir.name)
+        self.config_path = self.root / "config.json"
+        self.config_path.write_text(json.dumps({
+            "excluded_apps": ["Vault"],
+            "excluded_title_keywords": ["salary"],
+        }))
+        self.db_path = self.root / "daypaw.db"
+        self.store = Store(self.db_path)
+        self.clock = FakeClock(T0)
+        self.messages = []
+
+    def tearDown(self):
+        self.store.close()
+        self.dir.cleanup()
+
+    def make(self, adapter):
+        return Recorder(adapter, self.store, ConfigWatcher(self.config_path), self.root / "pause",
+                        status_path=self.root / "status.json", clock=self.clock, tz=UTC,
+                        log=self.messages.append)
+
+    def ticks(self, rec, n):
+        out = []
+        for _ in range(n):
+            out.append(rec.tick())
+            self.clock.advance(5)
+        return out
+
+    def test_records_normal_activity(self):
+        rec = self.make(ScriptedAdapter())
+        self.assertEqual(self.ticks(rec, 3), [RECORDED] * 3)
+        self.assertEqual(rows(self.store), [(T0, T0 + 10, "Editor", "notes.txt", "active")])
+
+    def test_pause_file_records_nothing(self):
+        rec = self.make(ScriptedAdapter())
+        self.ticks(rec, 3)
+        (self.root / "pause").touch()
+        self.assertEqual(self.ticks(rec, 4), [PAUSED] * 4)
+        (self.root / "pause").unlink()
+        self.ticks(rec, 3)
+        r = rows(self.store)
+        self.assertEqual([(s, e) for s, e, *_ in r], [(T0, T0 + 10), (T0 + 35, T0 + 45)])
+        self.assertEqual(sum(1 for m in self.messages if m.startswith("Paused")), 1)
+
+    def test_excluded_app_and_keyword_never_reach_disk_or_logs(self):
+        adapter = ScriptedAdapter([
+            ("Editor", "notes.txt", 0),
+            ("Vault", "Passwords — TOPSECRET", 0),
+            ("vault", "Passwords — TOPSECRET", 0),
+            ("Browser", "Q3 Salary review TOPSECRET", 0),
+            ("Editor", "notes.txt", 0),
+        ])
+        rec = self.make(adapter)
+        self.assertEqual(self.ticks(rec, 5), [RECORDED, EXCLUDED, EXCLUDED, EXCLUDED, RECORDED])
+        self.store.conn.execute("PRAGMA wal_checkpoint(FULL)")
+        blob = b"".join(p.read_bytes() for p in self.root.iterdir() if p.is_file())
+        self.assertNotIn(b"TOPSECRET", blob)
+        self.assertNotIn(b"Vault", blob.replace(b'"Vault"', b""))  # only in config.json
+        self.assertFalse(any("TOPSECRET" in m for m in self.messages))
+
+    def test_invalid_config_records_nothing(self):
+        self.config_path.write_text("{oops")
+        rec = self.make(ScriptedAdapter())
+        self.assertEqual(self.ticks(rec, 3), [CONFIG_ERROR] * 3)
+        self.assertEqual(rows(self.store), [])
+        self.assertEqual(len([m for m in self.messages if "config.json" in m]), 1)
+
+    def test_adapter_failure_skips_tick_and_long_outage_becomes_gap(self):
+        adapter = ScriptedAdapter([("Editor", "a", 0)] * 2 + [AdapterError("x")] * 8 + [("Editor", "a", 0)] * 2)
+        rec = self.make(adapter)
+        results = self.ticks(rec, 12)
+        self.assertEqual(results.count(ADAPTER_ERROR), 8)
+        r = rows(self.store)
+        self.assertEqual(len(r), 2)  # 40s outage > 30s gap threshold
+        self.assertEqual(sum(e - s for s, e, *_ in r), 10)
+
+    def test_permission_problem_logged_once_without_titles(self):
+        adapter = ScriptedAdapter([("Editor", "", 0)] * 4, problems=[NO_ACCESSIBILITY])
+        rec = self.make(adapter)
+        self.ticks(rec, 4)
+        perm = [m for m in self.messages if "Accessibility" in m]
+        self.assertEqual(len(perm), 1)
+        status = json.loads((self.root / "status.json").read_text())
+        self.assertEqual(status["problems"], [NO_ACCESSIBILITY])
+        self.assertNotIn("Editor", (self.root / "status.json").read_text())
+
+    def test_idle_while_recording(self):
+        adapter = ScriptedAdapter([("Editor", "a", 0), ("Editor", "a", 0), ("Editor", "a", 900)])
+        rec = self.make(adapter)
+        self.ticks(rec, 3)
+        self.assertEqual(rows(self.store)[-1][4], IDLE)
+
+
+if __name__ == "__main__":
+    unittest.main()

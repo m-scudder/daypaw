@@ -1,0 +1,159 @@
+"""The recording loop: every 5 seconds, read a sample and hand it to the Tracker.
+
+Order of checks on every tick (privacy first):
+1. `pause` file exists       -> close the session, record nothing.
+2. config.json is invalid    -> close the session, record nothing.
+3. adapter fails this tick   -> skip (a long outage becomes a gap).
+4. app/title excluded        -> close the session, record nothing.
+5. otherwise                 -> Tracker merges/splits/marks idle.
+
+Log messages never contain app names or window titles.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import traceback
+from pathlib import Path
+from typing import Callable, Optional
+
+from .adapters.base import PROBLEM_HELP, Adapter, AdapterError, problem_help
+from .config import ConfigError, ConfigWatcher
+from .store import Store
+from .tracker import Tracker
+
+TICK_SECONDS = 5
+
+PAUSED = "paused"
+CONFIG_ERROR = "config-error"
+ADAPTER_ERROR = "adapter-error"
+EXCLUDED = "excluded"
+RECORDED = "recorded"
+
+
+def _stderr_log(message: str) -> None:
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[{stamp}] {message}", file=sys.stderr, flush=True)
+
+
+class Recorder:
+    def __init__(
+        self,
+        adapter: Adapter,
+        store: Store,
+        config: ConfigWatcher,
+        pause_path: Path,
+        *,
+        status_path: Optional[Path] = None,
+        clock: Callable[[], float] = time.time,
+        tz=None,
+        log: Callable[[str], None] = _stderr_log,
+    ):
+        self.adapter = adapter
+        self.store = store
+        self.config = config
+        self.pause_path = Path(pause_path)
+        self.status_path = Path(status_path) if status_path else None
+        self.clock = clock
+        self.log = log
+        self.tracker = Tracker(store, tz=tz, lock_apps=getattr(adapter, "lock_apps", ()))
+        self._reported: set[str] = set()
+        self._problems: frozenset = frozenset()
+        self.last_result: Optional[str] = None
+
+    def _report_once(self, key: str, message: str) -> None:
+        if key not in self._reported:
+            self._reported.add(key)
+            self.log(message)
+
+    def _clear_report(self, key: str, message: Optional[str] = None) -> None:
+        if key in self._reported:
+            self._reported.discard(key)
+            if message:
+                self.log(message)
+
+    def tick(self) -> str:
+        now = int(self.clock())
+        result = self._tick(now)
+        self.last_result = result
+        self._write_status(now, result)
+        return result
+
+    def _tick(self, now: int) -> str:
+        if self.pause_path.exists():
+            self.tracker.interrupt()
+            self._report_once("paused", f"Paused: '{self.pause_path.name}' file exists. Recording nothing.")
+            return PAUSED
+        self._clear_report("paused", "Resumed recording.")
+
+        try:
+            cfg = self.config.get()
+        except ConfigError as e:
+            self.tracker.interrupt()
+            self._report_once("config", f"Not recording until config.json is fixed: {e}")
+            return CONFIG_ERROR
+        self._clear_report("config", "config.json is valid again. Recording resumed.")
+
+        try:
+            sample = self.adapter.sample(now)
+        except AdapterError as e:
+            self._report_once("adapter", f"Could not read the active window ({e}). Will keep trying.")
+            return ADAPTER_ERROR
+        self._clear_report("adapter")
+
+        self._problems = sample.problems
+        for code in sample.problems:
+            self._report_once(code, problem_help(code))
+        for code in list(self._reported):
+            if code in PROBLEM_HELP and code not in sample.problems:
+                self._clear_report(code, "Permission problem resolved.")
+
+        if cfg.is_excluded(sample.app, sample.title, sample.url):
+            self.tracker.interrupt()
+            return EXCLUDED
+
+        self.tracker.observe(sample)
+        return RECORDED
+
+    def _write_status(self, now: int, result: str) -> None:
+        if not self.status_path:
+            return
+        status = {
+            "pid": os.getpid(),
+            "last_tick_utc": now,
+            "last_result": result,
+            "problems": sorted(self._problems),
+        }
+        tmp = self.status_path.with_name(self.status_path.name + ".tmp")
+        try:
+            tmp.write_text(json.dumps(status), encoding="utf-8")
+            os.replace(tmp, self.status_path)
+        except OSError:
+            pass
+
+    def run(self, interval: float = TICK_SECONDS, should_stop: Callable[[], bool] = lambda: False) -> None:
+        self.log("DayPaw recorder started (offline; no network access).")
+        try:
+            while not should_stop():
+                started = time.monotonic()
+                try:
+                    self.tick()
+                except Exception as e:  # keep recording; never log values
+                    frames = traceback.extract_tb(e.__traceback__)
+                    where = ", ".join(f"{Path(f.filename).name}:{f.lineno}" for f in frames[-3:])
+                    self.log(f"Unexpected {type(e).__name__} at {where}; continuing.")
+                    try:
+                        self.tracker.interrupt()
+                    except Exception:
+                        pass
+                elapsed = time.monotonic() - started
+                time.sleep(max(0.5, interval - elapsed))
+        finally:
+            try:
+                self.tracker.interrupt()
+            except Exception:
+                pass
+            self.log("DayPaw recorder stopped.")

@@ -1,0 +1,154 @@
+# DayPaw
+
+A private activity logger for macOS and Windows. Every 5 seconds it notes the
+app in front, its window title, and how long since you last touched the
+keyboard or mouse. Python 3 standard library only. Nothing leaves your machine.
+
+## Everyday use
+
+```
+daypaw today                 # active time by app and by title (local time)
+daypaw today --date yesterday --all
+daypaw summarize             # end-of-day summary from your local Ollama model
+daypaw summarize --dry-run   # show exactly what would go to the model, send nothing
+daypaw digest                # the same data as text, to read or paste anywhere
+daypaw export                # write daily notes to the Obsidian vault (runs every 30 min)
+daypaw export --date yesterday   # rewrite one day's note
+daypaw pause / daypaw resume # stop and restart recording
+daypaw status                # running? paused? permissions OK?
+daypaw install / uninstall   # start at login (on by default after install)
+```
+
+Without the `daypaw` launcher, run `python3 -m daypaw <command>` from this folder.
+
+## Where things live
+
+| | macOS | Windows |
+|---|---|---|
+| Data folder | `~/Library/Application Support/DayPaw` | `%APPDATA%\DayPaw` |
+| Database | `daypaw.db` (SQLite, times in UTC) | same |
+| Settings | `config.json` (created automatically) | same |
+| Pause switch | a file named `pause` in the data folder | same |
+
+### config.json
+
+```json
+{
+  "excluded_apps": ["1Password"],
+  "excluded_title_keywords": ["incognito", "bank"],
+  "summary": {"model": "auto", "include_titles": true}
+}
+```
+
+Matching ignores case; app names match with or without `.exe`/`.app`.
+Excluded windows are never written to the database, the log or any output, and
+reports check the list again, so adding an exclusion later also hides old data.
+DayPaw picks up changes within 5 seconds. While `config.json` is broken, DayPaw
+records nothing rather than risk recording something you excluded.
+
+## Obsidian daily notes
+
+Every 30 minutes, and at login, DayPaw writes one note per day to
+`~/DayPaw Vault/Daily/YYYY-MM-DD.md`. Open that folder in Obsidian with
+**Open folder as vault**.
+
+- Today's note is updated through the day, without a model summary.
+- Once a day is over, its note gets the local-model summary and is marked
+  `daypaw_status: final`. If Ollama isn't available, the note is marked
+  `needs-summary` and the next run tries again. Days missed while the Mac was
+  off are caught up, going back up to 14 days.
+- Each note has frontmatter (active and idle minutes, top apps, and so on) for
+  Dataview, followed by sections for the summary, time by app, window titles,
+  a timeline and hours.
+- Anything you write under `## My notes` is kept. DayPaw never overwrites a
+  file it didn't create.
+- Settings live in `config.json` under `"obsidian"`: `vault`, `folder`,
+  `summarize`, `lookback_days` and `enabled`.
+- By default DayPaw refuses to write to a vault that would send data off the
+  Mac: one stored in iCloud Drive, Dropbox, Google Drive or OneDrive, one in
+  Documents or Desktop while iCloud syncs those folders, or one with Obsidian
+  Sync or a sync plugin turned on. Adding `"allow_synced_vault": true` lifts
+  the refusal. Those notes, including window titles and summaries, are then
+  uploaded by that sync service, not by DayPaw.
+
+## Coding and web detail
+
+**Coding (local git).** Each note has a *Coding* section for every repository
+you touched that day:
+- your commits (time, message, branch, files and +/− lines)
+- branch switches, rebases, merges and pulls, from the reflog
+- uncommitted changes, in today's note only
+- the time spent on the repository: editor and terminal windows whose title
+  names it, plus browser pages of its GitHub or GitLab project
+
+Repositories are found under `"git": {"roots": ["~"], "max_depth": 4}`, skipping
+`~/Library`, `~/Downloads`, `node_modules` and similar folders. The list is
+refreshed every 6 hours. Only commits whose author email matches the repository's
+`user.email` (or `"git.author_emails"`) are counted. Git runs read-only with
+`protocol.allow=never`, so it can never fetch or push.
+
+**Web.** While a browser is in front (Chrome, Safari, Edge, Brave, Arc, Vivaldi),
+DayPaw also records the current tab's address, without its query string or
+fragment. The *Web* section groups browser time by service:
+- Google Sheets, Docs and Slides, with document names
+- GitHub Actions, pull requests and issues
+- GitLab pipelines, jobs and merge requests
+- Jira issues and boards, and Confluence
+- local dev servers and CI tools
+- everything else by site
+
+Incognito and private Chrome-family windows are recorded only as "Private
+window", with no address; Safari's private windows can't be told apart.
+Gmail and Outlook record no subject lines. macOS asks once for permission to
+control each browser.
+
+## How recording works
+
+- Unchanged app, title and state: the current session is extended. Any change
+  starts a new row. Every tick is its own committed SQLite transaction (WAL),
+  so a crash loses at most 5 seconds.
+- **Idle**: 5 minutes without input (or a lock screen in front) is idle time.
+  The idle session is backdated to your last input, and idle rows store no app
+  or title.
+- **Sleep and shutdown**: if more than 30 seconds pass between ticks, the
+  session ends at the last tick, so gaps never count as activity.
+- **Midnight**: sessions are split at local midnight (DST-aware). Storage is
+  UTC; reports are local time.
+
+## Privacy: no network
+
+- The recorder and the reports install a Python audit hook (PEP 578) that
+  refuses every network socket, DNS lookup and URL before it happens, and allows
+  only named programs to start (`osascript` on macOS).
+- `summarize` is the one exception. It may connect only to `127.0.0.1`/`::1`,
+  where Ollama runs. Remote hosts, redirects and proxies are refused, and so are
+  Ollama "cloud" models, which forward prompts to ollama.com. If Ollama isn't
+  running, DayPaw starts `ollama serve` on 127.0.0.1 for that one request and
+  stops it afterwards.
+- `tests/test_network.py` checks both rules: no networking imports outside the
+  Ollama client, and the guard blocking real connection attempts.
+
+## OS permissions
+
+**macOS.** App names and idle time need no permission. Window titles need two:
+
+1. **Automation → System Events.** macOS asks once, the first time DayPaw runs.
+   Click OK.
+2. **Accessibility.** Open System Settings → Privacy & Security → Accessibility,
+   click +, and add the Python shown by `daypaw status`.
+
+Until both are granted, DayPaw records app names with empty titles, and
+`daypaw status` explains what's missing.
+
+**Windows.** No setup. Windows owned by administrator (elevated) processes are
+recorded as `unknown (elevated)`.
+
+## Tests
+
+```
+python3 -m unittest discover -s tests -t .
+```
+
+The tests use synthetic data, temporary folders and mocked OS calls. They never
+open your real database. The Windows adapter is tested with mocked `ctypes` and
+has not been run on a real Windows machine yet.
