@@ -1,0 +1,37 @@
+name: Demo recording
+# Films DayPaw on a throwaway Mac with one made-up day. Runs only from the demo-recording branch.
+on:
+  push:
+    branches: [demo-recording]
+    paths-ignore: ['demo/out/**']
+permissions:
+  contents: write
+concurrency:
+  group: demo-recording
+  cancel-in-progress: true
+jobs:
+  record:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get a small local AI model for the summary
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          mkdir -p /tmp/o
+          curl -fsSL https://github.com/ollama/ollama/releases/latest/download/ollama-darwin.tgz | tar xz -C /tmp/o
+          sudo cp -R /tmp/o/* /usr/local/bin/
+          (nohup ollama serve > /tmp/ollama.log 2>&1 &); sleep 4
+          ollama pull llama3.2:3b 2>&1 | tail -2; ollama list
+      - name: Film it
+        run: |
+          mkdir -p demo/out
+          ./demo/record.sh > demo/out/record.log 2>&1
+      - name: Save the recording on this branch
+        if: always()
+        run: |
+          mkdir -p demo/out; tail -c 3000 /tmp/ollama.log > demo/out/ollama.log || true
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add -f demo/out && git commit -m "Demo recording output" && git push origin HEAD:demo-recording
