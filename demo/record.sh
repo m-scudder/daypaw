@@ -4,8 +4,8 @@
 set -x
 [ "$GITHUB_ACTIONS" = true ] || { echo "Run this only on GitHub Actions."; exit 1; }
 cd "$(dirname "$0")/.."; OUT=$PWD/demo/out; W=/tmp/daypaw-demo; mkdir -p "$OUT" "$W"; rm -f /tmp/daypaw-demo-*
-# the cat asks macOS to stay out of recordings; only this throwaway copy turns that off
-sed 's/w\.sharingType = \.none/w.sharingType = .readOnly/' daypaw/cat.swift > "$W/cat.swift"
+# the cat asks macOS to stay out of recordings, and GitHub's Macs have Reduce Motion on; only this throwaway copy ignores both
+sed -e 's/view\.still = NSWorkspace.*/view.still = false/' -e 's/w\.sharingType = \.none/w.sharingType = .readOnly/' daypaw/cat.swift > "$W/cat.swift"
 grep -c 'sharingType = .readOnly' "$W/cat.swift" || exit 1
 swiftc -O "$W/cat.swift" -o "$W/cat" & C=$!
 APP="$W/Windows.app/Contents"; mkdir -p "$APP/MacOS"

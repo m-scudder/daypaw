@@ -39,12 +39,13 @@ def git(*args, when=None):
     subprocess.run(["git", *args], cwd=repo, env=env, check=True, stdout=subprocess.DEVNULL)
 git("init", "-b", "main"); git("config", "user.email", "sample@example.com"); git("config", "user.name", "Sample")
 for clock, file, lines, subject in [
-    ("11:30", "menu.html", 84, "Add the menu page with today's bakes"),
-    ("14:10", "orders.js", 61, "Take cake orders until 6 pm the day before"),
-    ("15:36", "orders.js", 47, "Round order totals to the nearest rupee"),
-    ("17:22", "opening-hours.html", 29, "Show holiday opening hours"),
+    ("11:30", "pages/menu.html", 84, "Add the menu page with today's bakes"),
+    ("14:10", "orders/orders.js", 61, "Take cake orders until 6 pm the day before"),
+    ("15:36", "orders/orders.js", 47, "Round order totals to the nearest rupee"),
+    ("17:22", "pages/opening-hours.html", 29, "Show holiday opening hours"),
 ]:
     p = repo / file
+    p.parent.mkdir(exist_ok=True)
     p.write_text((p.read_text() if p.exists() else "") + "".join(f"line {i} {subject}\n" for i in range(lines)))
     git("add", "."); git("commit", "-m", subject, when=at(clock).astimezone().isoformat())
 (data / "config.json").write_text(json.dumps({
