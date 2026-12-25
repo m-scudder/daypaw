@@ -14,6 +14,8 @@ from typing import Optional
 LABEL = "com.daypaw.recorder"
 EXPORT_LABEL = "com.daypaw.export"
 SYNC_LABEL = "com.daypaw.accivelle"
+CAT_LABEL = "com.daypaw.cat"
+XCRUN = "/usr/bin/xcrun"
 EXPORT_INTERVAL = 1800  # seconds between Obsidian exports
 LAUNCHCTL = "/bin/launchctl"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -137,6 +139,42 @@ def stop_sync() -> list[str]:
     return _unload_agent(SYNC_LABEL)
 
 
+def build_cat_plist(binary: Path, status_path: Path, every: int) -> bytes:
+    """The desktop cat: watches status.json and visits when something new is logged."""
+    return plistlib.dumps({
+        "Label": CAT_LABEL,
+        "ProgramArguments": [str(binary), "--status", str(status_path), "--every", str(every)],
+        "RunAtLoad": True,
+        "KeepAlive": {"SuccessfulExit": False},
+        "ProcessType": "Interactive",
+        "LimitLoadToSessionType": "Aqua",
+    })
+
+
+def start_cat(data_dir: Path, status_path: Path, every: int) -> Path:
+    """Build the cat from source, then run it now and at every login."""
+    binary = data_dir / "daypaw-cat"
+    fresh = binary.with_name("daypaw-cat.new")
+    try:
+        res = subprocess.run([XCRUN, "swiftc", "-O", "-o", str(fresh), str(Path(__file__).with_name("cat.swift"))],
+                             capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError("Could not build the cat. It needs Apple's command line tools "
+                               "(xcode-select --install).\n" + res.stderr.strip()[-500:])
+        os.replace(fresh, binary)
+    finally:
+        fresh.unlink(missing_ok=True)
+    return _load_agent(CAT_LABEL, build_cat_plist(binary, status_path, every))
+
+
+def stop_cat() -> list[str]:
+    return _unload_agent(CAT_LABEL)
+
+
+def call_cat() -> bool:
+    return _launchctl("kill", "SIGUSR1", f"gui/{os.getuid()}/{CAT_LABEL}").returncode == 0
+
+
 def _launchctl(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run([LAUNCHCTL, *args], capture_output=True, text=True)
 
@@ -221,7 +259,7 @@ def install_mac(data_dir: Path) -> list[str]:
 
 
 def uninstall_mac() -> list[str]:
-    notes = _unload_agent(LABEL) + _unload_agent(EXPORT_LABEL) + _unload_agent(SYNC_LABEL)
+    notes = _unload_agent(LABEL) + _unload_agent(EXPORT_LABEL) + _unload_agent(SYNC_LABEL) + stop_cat()
     launcher = Path.home() / ".local" / "bin" / "daypaw"
     if launcher.exists() and "DayPaw command-line launcher" in launcher.read_text(errors="replace"):
         launcher.unlink()

@@ -22,6 +22,7 @@ from typing import Callable, Optional
 
 from .adapters.base import PROBLEM_HELP, Adapter, AdapterError, problem_help
 from .config import ConfigError, ConfigWatcher
+from .models import ACTIVE
 from .store import Store
 from .tracker import Tracker
 
@@ -63,6 +64,7 @@ class Recorder:
         self._reported: set[str] = set()
         self._problems: frozenset = frozenset()
         self.last_result: Optional[str] = None
+        self.activities_logged = 0  # new active sessions since the recorder started
         # Title gaps per app since the recorder started (app names only, never titles).
         self._gaps_since: Optional[int] = None
         self._seen: dict = {}
@@ -119,7 +121,11 @@ class Recorder:
             self.tracker.interrupt()
             return EXCLUDED
 
+        before = self.tracker.current
         self.tracker.observe(sample)
+        after = self.tracker.current
+        if after is not None and after is not before and after.state == ACTIVE:
+            self.activities_logged += 1
         self._count_gap(sample, now)
         return RECORDED
 
@@ -153,6 +159,7 @@ class Recorder:
             "pid": os.getpid(),
             "last_tick_utc": now,
             "last_result": result,
+            "activities_logged": self.activities_logged,
             "problems": sorted(self._problems),
             "titles_seen": sum(self._seen.values()),
             "titles_missing": sum(sum(r.values()) for r in self._gaps.values()),

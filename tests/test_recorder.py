@@ -8,7 +8,7 @@ from daypaw.config import ConfigWatcher
 from daypaw.models import IDLE
 from daypaw.recorder import ADAPTER_ERROR, CONFIG_ERROR, EXCLUDED, PAUSED, RECORDED, Recorder
 from daypaw.store import Store
-from tests.fakes import UTC, FakeClock, ScriptedAdapter, rows, ts
+from tests.fakes import UTC, FakeClock, ScriptedAdapter, rows, sample, ts
 
 T0 = ts(2026, 3, 2, 14)
 
@@ -35,6 +35,24 @@ class RecorderTests(unittest.TestCase):
         return Recorder(adapter, self.store, ConfigWatcher(self.config_path), self.root / "pause",
                         status_path=self.root / "status.json", clock=self.clock, tz=UTC,
                         log=self.messages.append)
+
+    def test_activities_logged_counts_only_new_active_sessions(self):
+        seq = [("Editor", "a", 0, 1), ("Editor", "a", 0, 1), ("Editor", "b", 0, 2), ("Vault", "x", 0, 2),
+               ("Editor", "b", 0, 3), ("Editor", "b", 400, 3), ("Mail", "c", 0, 4)]
+
+        class Adapter:
+            lock_apps = frozenset()
+
+            def sample(self, t):
+                return sample(t, app=self.now[0], title=self.now[1], idle=self.now[2])
+
+        adapter = Adapter()
+        rec = self.make(adapter)
+        for *adapter.now, expected in seq:
+            rec.tick()
+            self.clock.advance(5)
+            status = json.loads((self.root / "status.json").read_text())
+            self.assertEqual(status["activities_logged"], expected, adapter.now)
 
     def test_title_gaps_are_counted_per_app_without_titles(self):
         from daypaw.models import Sample

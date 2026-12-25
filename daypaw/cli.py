@@ -347,6 +347,30 @@ def _accivelle_status(paths: Paths) -> str:
     return text + (f"\n               Problem: {state['problem']}" if state.get("problem") else "")
 
 
+def cmd_cat(args, paths: Paths) -> int:
+    if sys.platform != "darwin":
+        raise SystemExit("daypaw: the cat lives on macOS only")
+    from . import service
+
+    netguard.install(netguard.OFFLINE, [service.LAUNCHCTL, service.XCRUN])
+    if args.action == "off":
+        print("The cat has gone home." if service.stop_cat() else "The cat wasn't here.")
+    elif args.action == "now":
+        if not service.call_cat():
+            _say("daypaw: the cat isn't here yet. Run `daypaw cat on`.")
+            return 1
+    else:
+        if args.every < 0:
+            raise SystemExit("daypaw: --every must be 0 or more minutes")
+        try:
+            service.start_cat(paths.root, paths.status, round(args.every * 60))
+        except RuntimeError as e:
+            _say(f"daypaw: {e}")
+            return 1
+        print(f"The cat visits when DayPaw logs something new, at most every {args.every:g} min.")
+    return 0
+
+
 def cmd_pause(args, paths: Paths) -> int:
     netguard.install(netguard.OFFLINE)
     paths.pause.touch()
@@ -535,6 +559,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("connect", help="macOS: copy finished days to Accivelle (approve once in the browser)").set_defaults(func=cmd_connect)
     sub.add_parser("sync", help="send finished days to Accivelle now (runs every 30 min once connected)").set_defaults(func=cmd_sync)
     sub.add_parser("disconnect", help="stop sending to Accivelle and forget the sign-in").set_defaults(func=cmd_disconnect)
+    c = sub.add_parser("cat", help="macOS: a small cat that visits your screen when something is logged")
+    c.add_argument("action", choices=["on", "off", "now"])
+    c.add_argument("--every", type=float, default=2, help="least minutes between visits (default 2)")
+    c.set_defaults(func=cmd_cat)
     sub.add_parser("pause", help="stop recording until `resume`").set_defaults(func=cmd_pause)
     sub.add_parser("resume", help="continue recording").set_defaults(func=cmd_resume)
     sub.add_parser("status", help="is the recorder running, permissions").set_defaults(func=cmd_status)

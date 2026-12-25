@@ -78,5 +78,23 @@ class CLITests(unittest.TestCase):
         self.assertIn('-m daypaw "$@"', launcher_script("/usr/bin/python3"))
 
 
+class CatTests(unittest.TestCase):
+    def test_job_gets_only_the_status_file(self):
+        import plistlib
+        from pathlib import Path
+        from daypaw import service
+
+        p = plistlib.loads(service.build_cat_plist(Path("/d/daypaw-cat"), Path("/d/status.json"), 120))
+        self.assertEqual(p["ProgramArguments"], ["/d/daypaw-cat", "--status", "/d/status.json", "--every", "120"])
+
+    def test_cat_source_has_no_network_or_database_code(self):
+        from pathlib import Path
+        import daypaw
+
+        source = Path(daypaw.__file__).with_name("cat.swift").read_text(encoding="utf-8")
+        for word in ("URLSession", "import Network", "http", "socket", "daypaw.db", "sqlite"):
+            self.assertNotIn(word, source)
+
+
 if __name__ == "__main__":
     unittest.main()
