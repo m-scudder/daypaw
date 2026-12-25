@@ -74,6 +74,18 @@ class BrowserAdapterTests(unittest.TestCase):
         s = MacAdapter(self.front("Notes"), lambda: 1.0, browser).sample(BASE)
         self.assertEqual((s.url, calls), ("", ["Google Chrome"]))
 
+    def test_tab_title_fills_an_empty_window_title(self):
+        front = lambda: "/Applications/Google Chrome.app/\n1|no-title\n\n\n"
+        s = MacAdapter(front, lambda: 1.0, lambda app: "ok\nhttps://docs.google.com/x\nBudget - Google Sheets").sample(BASE)
+        self.assertEqual((s.title, s.title_gap), ("Budget - Google Sheets", ""))
+
+    def test_why_a_title_is_empty(self):
+        from daypaw.adapters.macos import parse_output
+        self.assertEqual(parse_output("/Applications/Finder.app/\n1|no-window\n\n\n")[3], "no-window")
+        self.assertEqual(parse_output("/Applications/Slack.app/\n1|no-title\n\n\n")[3], "no-title")
+        self.assertEqual(parse_output("/Applications/Code.app/\n1|\n\nmain.py\n")[1:4:2], ("main.py", ""))
+        self.assertEqual(parse_output("/Applications/Code.app/\n1\n\n\n")[3], "no-title")
+
     def test_private_windows_hide_title_and_url(self):
         s = MacAdapter(self.front("Google Chrome"), lambda: 1.0, lambda app: "private").sample(BASE)
         self.assertEqual((s.title, s.url), (PRIVATE_TITLE, ""))
@@ -82,7 +94,7 @@ class BrowserAdapterTests(unittest.TestCase):
         s = MacAdapter(self.front("Safari"), lambda: 1.0, lambda app: "denied").sample(BASE)
         self.assertIn(NO_BROWSER_AUTOMATION, s.problems)
         self.assertEqual(s.title, "Some tab")
-        self.assertEqual(parse_browser(""), ("", False, False))
+        self.assertEqual(parse_browser(""), ("", False, False, ""))
 
 
 class UrlStorageTests(unittest.TestCase):

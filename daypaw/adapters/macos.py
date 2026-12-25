@@ -24,13 +24,18 @@ CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
 K_CG_EVENT_SOURCE_STATE_HID = 1
 K_CG_ANY_INPUT_EVENT_TYPE = 0xFFFFFFFF
 
-# Prints four lines: app path, accessibility flag, error number, window title.
+# Prints four lines: app path, "<accessibility flag>|<why the title is empty>",
+# error number, window title. The title is tried three ways, because apps differ
+# in which one they fill in: the focused window's AXTitle, the front window's
+# name, then the first window's name. Electron apps get asked to turn their
+# accessibility on (AXManualAccessibility) and are tried once more.
 SCRIPT = r'''
 set appPath to ""
 try
     set appPath to POSIX path of (path to frontmost application)
 end try
 set axOK to "0"
+set why to ""
 set errCode to ""
 set winTitle to ""
 try
@@ -39,15 +44,45 @@ try
             set axOK to "1"
             set p to first application process whose frontmost is true
             try
-                set t to name of front window of p
+                set t to value of attribute "AXTitle" of (value of attribute "AXFocusedWindow" of p)
                 if t is not missing value then set winTitle to t
             end try
+            if winTitle is "" then
+                try
+                    set t to name of front window of p
+                    if t is not missing value then set winTitle to t
+                end try
+            end if
+            if winTitle is "" then
+                try
+                    set t to name of window 1 of p
+                    if t is not missing value then set winTitle to t
+                end try
+            end if
+            if winTitle is "" then
+                -- Electron apps (Slack, Teams, Discord...) expose their windows to
+                -- Accessibility only after being asked to; other apps ignore this.
+                try
+                    set value of attribute "AXManualAccessibility" of p to true
+                    set t to value of attribute "AXTitle" of (value of attribute "AXFocusedWindow" of p)
+                    if t is not missing value then set winTitle to t
+                end try
+            end if
+            if winTitle is "" then
+                try
+                    if (count of windows of p) is 0 then
+                        set why to "no-window"
+                    else
+                        set why to "no-title"
+                    end if
+                end try
+            end if
         end if
     end tell
 on error errMsg number errNum
     set errCode to errNum as text
 end try
-return appPath & linefeed & axOK & linefeed & errCode & linefeed & winTitle
+return appPath & linefeed & axOK & "|" & why & linefeed & errCode & linefeed & winTitle
 '''
 
 # Error numbers meaning "not allowed to send Apple events to System Events".
@@ -63,13 +98,21 @@ tell application "{app}"
     try
         if mode of w is "incognito" then return "private"
     end try
-    return "ok" & linefeed & (URL of active tab of w)
+    set tabTitle to ""
+    try
+        set tabTitle to title of active tab of w
+    end try
+    return "ok" & linefeed & (URL of active tab of w) & linefeed & tabTitle
 end tell
 '''
 _SAFARI = '''
 tell application "{app}"
     if (count of windows) is 0 then return "none"
-    return "ok" & linefeed & (URL of current tab of front window)
+    set tabTitle to ""
+    try
+        set tabTitle to name of current tab of front window
+    end try
+    return "ok" & linefeed & (URL of current tab of front window) & linefeed & tabTitle
 end tell
 '''
 BROWSERS = {
@@ -110,17 +153,17 @@ def _browser_runner(app: str) -> str:
         return "none"
 
 
-def parse_browser(text: str) -> tuple[str, bool, bool]:
-    """(url, private, denied)."""
+def parse_browser(text: str) -> tuple[str, bool, bool, str]:
+    """(url, private, denied, tab title)."""
     lines = (text or "").strip().split("\n")
     kind = lines[0].strip()
     if kind == "private":
-        return "", True, False
+        return "", True, False, ""
     if kind == "denied":
-        return "", False, True
+        return "", False, True, ""
     if kind == "ok" and len(lines) > 1:
-        return clean_url(lines[1].strip()), False, False
-    return "", False, False
+        return clean_url(lines[1].strip()), False, False, " ".join(lines[2:]).strip()
+    return "", False, False, ""
 
 
 def _load_idle_fn() -> Callable[[], float]:
@@ -142,18 +185,25 @@ def app_name_from_path(path: str) -> str:
     return name[:-4] if name.endswith(".app") else name
 
 
-def parse_output(text: str) -> tuple[str, str, frozenset]:
+def parse_output(text: str) -> tuple[str, str, frozenset, str]:
+    """(app, title, problems, why the title is empty)."""
     lines = text.rstrip("\n").split("\n")
     lines += [""] * (4 - len(lines))
     app_path, ax_ok, err, title = lines[0], lines[1], lines[2].strip(), "\n".join(lines[3:]).strip()
+    ax_ok, _, why = ax_ok.partition("|")
+    why = why.strip()
     problems = set()
     if err in AUTOMATION_DENIED:
         problems.add(NO_AUTOMATION)
     elif err in ACCESSIBILITY_DENIED or (not err and ax_ok.strip() != "1"):
         problems.add(NO_ACCESSIBILITY)
     if problems:
-        title = ""
-    return app_name_from_path(app_path), title, frozenset(problems)
+        title, why = "", ""
+    if title:
+        why = ""
+    elif not why and not problems:
+        why = "no-title"
+    return app_name_from_path(app_path), title, frozenset(problems), why
 
 
 class MacAdapter:
@@ -166,15 +216,18 @@ class MacAdapter:
         self._browser_runner = browser_runner or _browser_runner
 
     def sample(self, ts: int) -> Sample:
-        app, title, problems = parse_output(self._runner())
+        app, title, problems, why = parse_output(self._runner())
         url = ""
         if app in BROWSERS and not problems:
-            url, private, denied = parse_browser(self._browser_runner(app))
+            url, private, denied, tab_title = parse_browser(self._browser_runner(app))
             if private:
-                title = PRIVATE_TITLE
+                title, why = PRIVATE_TITLE, ""
+            elif not title and tab_title:
+                title, why = tab_title, ""  # the browser knows its tab title even when AX doesn't
             if denied:
                 problems = problems | {NO_BROWSER_AUTOMATION}
         idle = self._idle_fn()
         if not (idle >= 0):  # NaN or negative from a confused event source
             idle = 0.0
-        return Sample(ts=int(ts), app=app, title=title, idle_seconds=idle, problems=problems, url=url)
+        return Sample(ts=int(ts), app=app, title=title, idle_seconds=idle, problems=problems, url=url,
+                      title_gap=why)

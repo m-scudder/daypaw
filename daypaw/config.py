@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "author_emails": [],
         "ignore_commit_subjects": [],
     },
+    "accivelle": {
+        "folder": "DayPaw",
+    },
 }
 
 
@@ -61,6 +65,7 @@ class Config:
     summary: dict = field(default_factory=lambda: dict(DEFAULT_CONFIG["summary"]))
     obsidian: dict = field(default_factory=lambda: dict(DEFAULT_CONFIG["obsidian"]))
     git: dict = field(default_factory=lambda: dict(DEFAULT_CONFIG["git"]))
+    accivelle: dict = field(default_factory=lambda: dict(DEFAULT_CONFIG["accivelle"]))
 
     def is_excluded(self, app: str, title: str, url: str = "") -> bool:
         if normalize_app(app) in self.excluded_apps:
@@ -101,8 +106,16 @@ def parse_config(data: Any) -> Config:
     for key in ("roots", "skip_dirs", "extra_repos", "author_emails", "ignore_commit_subjects"):
         if not isinstance(git.get(key), list) or not all(isinstance(v, str) for v in git[key]):
             raise ConfigError(f'config.json: "git.{key}" must be a list of strings')
+    accivelle = dict(DEFAULT_CONFIG["accivelle"])
+    raw_accivelle = data.get("accivelle", {})
+    if not isinstance(raw_accivelle, dict):
+        raise ConfigError('config.json: "accivelle" must be an object')
+    accivelle.update(raw_accivelle)
+    folder = accivelle.get("folder")
+    if not isinstance(folder, str) or not re.fullmatch(r"[^\W_][\w &()-]{0,60}(/[^\W_][\w &()-]{0,60}){0,4}", folder):
+        raise ConfigError('config.json: "accivelle.folder" must be a plain folder name, such as "DayPaw"')
     return Config(excluded_apps=apps, excluded_title_keywords=keywords, summary=summary,
-                  obsidian=obsidian, git=git)
+                  obsidian=obsidian, git=git, accivelle=accivelle)
 
 
 def write_default_config(path: Path) -> None:

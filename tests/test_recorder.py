@@ -36,6 +36,29 @@ class RecorderTests(unittest.TestCase):
                         status_path=self.root / "status.json", clock=self.clock, tz=UTC,
                         log=self.messages.append)
 
+    def test_title_gaps_are_counted_per_app_without_titles(self):
+        from daypaw.models import Sample
+
+        class GapAdapter:
+            lock_apps = frozenset()
+            seq = [("Slack", "", "no-title"), ("Slack", "", "no-title"), ("Slack", "general", ""),
+                   ("Finder", "", "no-window"), ("Code", "main.py", "")]
+
+            def sample(self, t):
+                app, title, why = self.seq.pop(0)
+                return Sample(ts=t, app=app, title=title, idle_seconds=0, title_gap=why)
+
+        rec = self.make(GapAdapter())
+        for _ in range(5):
+            rec.tick()
+            self.clock.advance(5)
+        status = json.loads((self.root / "status.json").read_text())
+        self.assertEqual((status["titles_seen"], status["titles_missing"]), (5, 3))
+        gaps = {g["app"]: (g["missing_pct"], g["reason"]) for g in status["title_gaps"]}
+        self.assertEqual(gaps, {"Slack": (67, "no-title"), "Finder": (100, "no-window")})
+        self.assertNotIn("general", json.dumps(status))
+        self.assertNotIn("main.py", json.dumps(status))
+
     def ticks(self, rec, n):
         out = []
         for _ in range(n):

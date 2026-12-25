@@ -248,6 +248,105 @@ def cmd_export(args, paths: Paths) -> int:
     return 0
 
 
+def _accivelle(addresses):
+    from .accivelle import Http, Keychain, PinnedHTTPS, SignIn
+
+    web = Http(lambda: PinnedHTTPS(netguard.ACCIVELLE_HOST, addresses))
+    return web, SignIn(web, Keychain())
+
+
+def cmd_connect(args, paths: Paths) -> int:
+    """Approve DayPaw in the browser once, then start the background sync."""
+    if sys.platform != "darwin":
+        raise SystemExit("daypaw: connecting to Accivelle is supported on macOS only")
+    from .accivelle import OPEN, SECURITY, AccivelleError, load_state, open_in_browser, save_state
+    from .service import LAUNCHCTL, start_sync
+
+    addresses = netguard.install(netguard.ACCIVELLE_SIGN_IN, [SECURITY, OPEN, LAUNCHCTL])
+    _, sign_in = _accivelle(addresses)
+    print("Opening Accivelle in your browser. Sign in if asked, then click Allow.", flush=True)
+    try:
+        sign_in.connect(open_in_browser)
+    except AccivelleError as e:
+        _say(f"daypaw: {e}")
+        return 1
+    state = load_state(paths.accivelle)
+    state["problem"] = None
+    state["connected"] = True
+    save_state(paths.accivelle, state)
+    start_sync(paths.root)
+    print("Connected. Finished days are copied to Accivelle now, and every 30 minutes from here on.")
+    return 0
+
+
+def cmd_disconnect(args, paths: Paths) -> int:
+    if sys.platform != "darwin":
+        raise SystemExit("daypaw: connecting to Accivelle is supported on macOS only")
+    from .accivelle import SECURITY, load_state, save_state
+    from .service import LAUNCHCTL, stop_sync
+
+    addresses = netguard.install(netguard.ACCIVELLE, [SECURITY, LAUNCHCTL])
+    stop_sync()
+    cancelled = _accivelle(addresses)[1].disconnect()
+    state = load_state(paths.accivelle)
+    state["connected"] = False
+    save_state(paths.accivelle, state)
+    print("Disconnected. Notes already in Accivelle stay there.")
+    if not cancelled:
+        print("Accivelle couldn't be told, so also remove DayPaw there under Connect AI apps.")
+    return 0
+
+
+def cmd_sync(args, paths: Paths) -> int:
+    from .accivelle import SECURITY, AccivelleError, Notes, load_state, save_state, sync
+    from .config import ConfigError, load_config
+    from .obsidian import notes_dir
+    from .service import AlreadyRunning, SingleInstance
+
+    addresses = netguard.install(netguard.ACCIVELLE, [SECURITY])
+    log = _file_logger(paths.log)
+    if not load_state(paths.accivelle).get("connected"):
+        print("DayPaw isn't connected to Accivelle. Run `daypaw connect`.")
+        return 0
+    try:
+        lock = SingleInstance(paths.sync_lock).acquire()
+    except AlreadyRunning:
+        _say("daypaw: a sync is already running")
+        return 0
+    try:
+        cfg = load_config(paths.config)
+        web, sign_in = _accivelle(addresses)
+        done = sync(Notes(web, sign_in, cfg.accivelle["folder"]), notes_dir(cfg.obsidian), paths.accivelle, log)
+    except (AccivelleError, ConfigError, OSError) as e:
+        problem = str(e) if not isinstance(e, OSError) else f"Could not read the notes ({type(e).__name__})"
+        state = load_state(paths.accivelle)
+        state["problem"] = problem
+        save_state(paths.accivelle, state)
+        log(f"Accivelle: {problem}")
+        _say(f"daypaw: {problem}")
+        return 1
+    finally:
+        lock.release()
+    if sys.stdout is not None and sys.stdout.isatty():
+        print(f"{len(done)} day{'' if len(done) == 1 else 's'} updated in Accivelle.")
+    return 0
+
+
+def _accivelle_status(paths: Paths) -> str:
+    from .accivelle import LEFT_ALONE, SENT, load_state
+
+    state = load_state(paths.accivelle)
+    if not state.get("connected"):
+        return "not connected (run: daypaw connect)"
+    results = [d.get("result") for d in state["days"].values()]
+    text = f"connected, {results.count(SENT)} days sent"
+    if results.count(LEFT_ALONE):
+        text += f", {results.count(LEFT_ALONE)} left alone because you changed them there"
+    if state.get("last_sync"):
+        text += time.strftime(", last sync %d %b %H:%M", time.localtime(state["last_sync"]))
+    return text + (f"\n               Problem: {state['problem']}" if state.get("problem") else "")
+
+
 def cmd_pause(args, paths: Paths) -> int:
     netguard.install(netguard.OFFLINE)
     paths.pause.touch()
@@ -304,9 +403,23 @@ def cmd_status(args, paths: Paths) -> int:
             print("Permission:    " + problem_help(code))
         if not problems and running:
             print("Permissions:   OK (app, window title and idle time readable)")
+        seen, missing = status.get("titles_seen", 0), status.get("titles_missing", 0)
+        if seen:
+            since = time.strftime("%H:%M", time.localtime(status.get("title_gaps_since") or 0))
+            print(f"Titles:        {100 - round(100 * missing / seen)}% of active readings had a "
+                  f"window title (since {since})")
+            why_text = {"no-window": "app had no window open", "no-title": "window has no title",
+                        "unknown": "no title"}
+            for g in status.get("title_gaps") or []:
+                if g.get("missing", 0) * 100 < seen:  # under 1% of readings: not worth showing
+                    continue
+                print(f"               {g['app']}: missing {g['missing_pct']}% of the time "
+                      f"({why_text.get(g['reason'], g['reason'])})")
     except (OSError, ValueError):
         print("Last tick:     none yet")
-    print("Network:       DayPaw itself makes none (offline guard; summaries use Ollama on 127.0.0.1 only)")
+    print(f"Accivelle:     {_accivelle_status(paths)}")
+    print("Network:       recorder and reports: none. Summaries: Ollama on 127.0.0.1 only. "
+          f"Accivelle sync: {netguard.ACCIVELLE_HOST} only")
     return 0
 
 
@@ -385,7 +498,7 @@ def cmd_uninstall(args, paths: Paths) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="daypaw", description="Private, local-only activity logger.")
+    p = argparse.ArgumentParser(prog="daypaw", description="Private activity logger.")
     p.add_argument("--data-dir", help="folder for the database, config.json and pause file")
     p.add_argument("--version", action="version", version=f"DayPaw {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
@@ -419,6 +532,9 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--no-summary", action="store_true", help="skip the model summary")
     e.set_defaults(func=cmd_export)
 
+    sub.add_parser("connect", help="macOS: copy finished days to Accivelle (approve once in the browser)").set_defaults(func=cmd_connect)
+    sub.add_parser("sync", help="send finished days to Accivelle now (runs every 30 min once connected)").set_defaults(func=cmd_sync)
+    sub.add_parser("disconnect", help="stop sending to Accivelle and forget the sign-in").set_defaults(func=cmd_disconnect)
     sub.add_parser("pause", help="stop recording until `resume`").set_defaults(func=cmd_pause)
     sub.add_parser("resume", help="continue recording").set_defaults(func=cmd_resume)
     sub.add_parser("status", help="is the recorder running, permissions").set_defaults(func=cmd_status)
