@@ -181,7 +181,12 @@ def _send_to_accivelle(cfg, paths: Paths, day, wait: float = 40) -> None:
 
     if not load_state(paths.accivelle).get("connected"):
         return
-    text = note_to_send(notes_dir(cfg.obsidian) / f"{day.isoformat()}.md")
+    try:
+        text = note_to_send(notes_dir(cfg.obsidian) / f"{day.isoformat()}.md")
+    except OSError as e:
+        sync_now()  # the background job has its own access to the vault
+        _say(f"Couldn't check the copy to Accivelle: {e.strerror or e}. See `daypaw status`.")
+        return
     if text is None:
         return
     wanted, start, kicked, before = fingerprint(text), time.monotonic(), None, None
