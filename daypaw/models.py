@@ -21,6 +21,8 @@ class Sample:
     problems: frozenset = field(default_factory=frozenset)
     # Browser page address without query or fragment ("" when not a browser).
     url: str = ""
+    # Why the title is empty, when it is: "no-window", "no-title" ("" when it isn't empty).
+    title_gap: str = ""
 
 
 @dataclass
@@ -32,6 +34,8 @@ class Session:
     title: str
     state: str
     url: str = ""
+    # Why the title is empty, when it is: "no-window", "no-title" ("" when it isn't empty).
+    title_gap: str = ""
 
     @property
     def duration(self) -> int:

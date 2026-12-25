@@ -304,6 +304,18 @@ def cmd_status(args, paths: Paths) -> int:
             print("Permission:    " + problem_help(code))
         if not problems and running:
             print("Permissions:   OK (app, window title and idle time readable)")
+        seen, missing = status.get("titles_seen", 0), status.get("titles_missing", 0)
+        if seen:
+            since = time.strftime("%H:%M", time.localtime(status.get("title_gaps_since") or 0))
+            print(f"Titles:        {100 - round(100 * missing / seen)}% of active readings had a "
+                  f"window title (since {since})")
+            why_text = {"no-window": "app had no window open", "no-title": "window has no title",
+                        "unknown": "no title"}
+            for g in status.get("title_gaps") or []:
+                if g.get("missing", 0) * 100 < seen:  # under 1% of readings: not worth showing
+                    continue
+                print(f"               {g['app']}: missing {g['missing_pct']}% of the time "
+                      f"({why_text.get(g['reason'], g['reason'])})")
     except (OSError, ValueError):
         print("Last tick:     none yet")
     print("Network:       DayPaw itself makes none (offline guard; summaries use Ollama on 127.0.0.1 only)")

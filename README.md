@@ -140,6 +140,12 @@ control each browser.
 Until both are granted, DayPaw records app names with empty titles, and
 `daypaw status` explains what's missing.
 
+DayPaw tries three ways to read a title: the focused window's accessibility
+title, the front window's name, and the first window's name. In browsers it also
+reads the tab title directly. Some apps still give nothing, such as Finder with no
+window open, or windows without a title. `daypaw status` lists those apps and the
+reason, without showing any titles.
+
 **Windows.** No setup. Windows owned by administrator (elevated) processes are
 recorded as `unknown (elevated)`.
 

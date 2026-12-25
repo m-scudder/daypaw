@@ -63,6 +63,10 @@ class Recorder:
         self._reported: set[str] = set()
         self._problems: frozenset = frozenset()
         self.last_result: Optional[str] = None
+        # Title gaps per app since the recorder started (app names only, never titles).
+        self._gaps_since: Optional[int] = None
+        self._seen: dict = {}
+        self._gaps: dict = {}
 
     def _report_once(self, key: str, message: str) -> None:
         if key not in self._reported:
@@ -116,7 +120,31 @@ class Recorder:
             return EXCLUDED
 
         self.tracker.observe(sample)
+        self._count_gap(sample, now)
         return RECORDED
+
+    def _count_gap(self, sample, now: int) -> None:
+        if sample.problems or sample.idle_seconds >= self.tracker.idle_threshold \
+                or sample.app in getattr(self.adapter, "lock_apps", ()):
+            return
+        if self._gaps_since is None:
+            self._gaps_since = now
+        self._seen[sample.app] = self._seen.get(sample.app, 0) + 1
+        if not sample.title:
+            reasons = self._gaps.setdefault(sample.app, {})
+            why = sample.title_gap or "unknown"
+            reasons[why] = reasons.get(why, 0) + 1
+
+    def title_gaps(self, top: int = 6) -> list:
+        """[{app, missing_pct, samples, reason}] for apps whose titles come back empty."""
+        out = []
+        for app, reasons in self._gaps.items():
+            missing = sum(reasons.values())
+            seen = self._seen.get(app, missing)
+            out.append({"app": app, "missing": missing, "samples": seen,
+                        "missing_pct": round(100 * missing / seen) if seen else 0,
+                        "reason": max(reasons.items(), key=lambda kv: kv[1])[0]})
+        return sorted(out, key=lambda g: -g["missing"])[:top]
 
     def _write_status(self, now: int, result: str) -> None:
         if not self.status_path:
@@ -126,6 +154,10 @@ class Recorder:
             "last_tick_utc": now,
             "last_result": result,
             "problems": sorted(self._problems),
+            "titles_seen": sum(self._seen.values()),
+            "titles_missing": sum(sum(r.values()) for r in self._gaps.values()),
+            "title_gaps_since": self._gaps_since,
+            "title_gaps": self.title_gaps(),
         }
         tmp = self.status_path.with_name(self.status_path.name + ".tmp")
         try:
