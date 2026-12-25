@@ -23,23 +23,24 @@ tags: [daypaw]
 ## Summary
 
 **Done**
-- **crumb-bakery-site**: Add the menu page with today's bakes (in (top level)), Take cake orders until 6 pm the day before (in (top level)), Round order totals to the nearest rupee (in (top level)), Show holiday opening hours (in (top level))
-- **crumb-bakery-site**: Launch checklist (in (top level)), Order cut-off times (in (top level))
+- **crumb-bakery-site**: Added menu page with today's bakes (in pages), took cake orders until 6 pm the day before (in orders), and show holiday opening hours (in pages)
+- **crumb-bakery-site**: Round order totals to the nearest rupee (in orders)
+- **crumb-bakery-site**: Show holiday opening hours (in pages)
 
 **In progress**
-- **crumb-bakery-site**: Orders and cake orders functionality
-- **crumb-bakery-site**: Holiday opening hours and cake order system
+- **crumb-bakery-site**: Orders and menu page
 
 **Also worked on**
 - Launch checklist (Google Sheets) (38m)
-- Crumb Bakery homepage (Figma) (26m)
 - How to round prices in JavaScript (Stack Overflow) (22m)
 - Order cut-off times (Google Docs) (18m)
 - Bakery site: what is left (Notes) (34m)
 - Call with Crumb Bakery (Zoom) (25m)
 
 **Time**
-- 4h 42m in Code, 1h 44m in Google Chrome, 34m in Notes
+- Code: 4h 42m
+- Google Chrome: 1h 44m
+- Notes: 34m
 
 *Written by llama3.2:3b on this Mac.*
 
@@ -48,10 +49,10 @@ tags: [daypaw]
 ### Code
 
 **crumb-bakery-site** · `~/Projects/crumb-bakery-site` · 4h 42m
-- ✔ 11:30 Add the menu page with today's bakes (+84 −0 · (top level) · main)
-- ✔ 14:10 Take cake orders until 6 pm the day before (+61 −0 · (top level) · main)
-- ✔ 15:36 Round order totals to the nearest rupee (+47 −0 · (top level) · main)
-- ✔ 17:22 Show holiday opening hours (+29 −0 · (top level) · main)
+- ✔ 11:30 Add the menu page with today's bakes (+84 −0 · pages · main)
+- ✔ 14:10 Take cake orders until 6 pm the day before (+61 −0 · orders · main)
+- ✔ 15:36 Round order totals to the nearest rupee (+47 −0 · orders · main)
+- ✔ 17:22 Show holiday opening hours (+29 −0 · pages · main)
 
 ### Docs, tools and pages
 
