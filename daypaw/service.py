@@ -135,6 +135,11 @@ def start_sync(data_dir: Path) -> Path:
     return _load_agent(SYNC_LABEL, build_sync_plist(sys.executable, data_dir))
 
 
+def sync_now() -> bool:
+    """Ask the background job to sync right away. False if it isn't installed."""
+    return _launchctl("kickstart", f"gui/{os.getuid()}/{SYNC_LABEL}").returncode == 0
+
+
 def stop_sync() -> list[str]:
     return _unload_agent(SYNC_LABEL)
 

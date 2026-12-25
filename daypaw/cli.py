@@ -135,7 +135,9 @@ def cmd_summarize(args, paths: Paths) -> int:
     if args.dry_run:
         netguard.install(netguard.OFFLINE, _git_allow())
     else:
-        netguard.install(netguard.LOOPBACK, [p for p in [find_ollama()] if p] + _git_allow())
+        from .service import LAUNCHCTL
+
+        netguard.install(netguard.LOOPBACK, [p for p in [find_ollama()] if p] + _git_allow() + [LAUNCHCTL])
     from .llm import LLMError, summarize
 
     store, cfg = _open_report_inputs(paths)
@@ -166,31 +168,69 @@ def cmd_summarize(args, paths: Paths) -> int:
     text = tidy_summary(text)
     print(f"DayPaw summary · {day.strftime('%A %d %b %Y')} · {model} (local)\n")
     print(text)
-    if not args.no_save:
-        _save_summary(cfg, store, paths, day, model, text)
+    if not args.no_save and _save_summary(cfg, store, paths, day, model, text):
+        _send_to_accivelle(cfg, paths, day)
     return 0
 
 
-def _save_summary(cfg, store, paths: Paths, day, model: str, text: str) -> None:
+def _send_to_accivelle(cfg, paths: Paths, day, wait: float = 40) -> None:
+    """Have the background job copy the note now. This process stays offline."""
+    from .accivelle import LEFT_ALONE, fingerprint, load_state, note_to_send
+    from .obsidian import notes_dir
+    from .service import sync_now
+
+    if not load_state(paths.accivelle).get("connected"):
+        return
+    text = note_to_send(notes_dir(cfg.obsidian) / f"{day.isoformat()}.md")
+    if text is None:
+        return
+    wanted, start, kicked, before = fingerprint(text), time.monotonic(), None, None
+    while True:
+        state = load_state(paths.accivelle)
+        there = state["days"].get(day.isoformat(), {})
+        if there.get("result") == LEFT_ALONE:
+            print("Not copied to Accivelle: you changed or deleted that note there, so DayPaw leaves it alone.")
+            return
+        if there.get("hash") == wanted:
+            print("Copied to Accivelle.")
+            return
+        now = time.monotonic()
+        ended = (state.get("last_sync"), state.get("last_failure"))
+        failed = kicked is not None and state.get("problem") and ended != before
+        if failed or now - start > wait:
+            why = f": {state['problem']}" if state.get("problem") else ""
+            _say(f"Not in Accivelle yet{why}. DayPaw tries again every 30 minutes.")
+            return
+        if kicked is None or now - kicked > 12:  # a sync already under way may have missed this note
+            before = ended
+            if not sync_now():
+                _say("Not copied to Accivelle: its background job isn't running. Run `daypaw connect`.")
+                return
+            kicked = now
+        time.sleep(0.5)
+
+
+def _save_summary(cfg, store, paths: Paths, day, model: str, text: str) -> bool:
     """Put the summary just shown into that day's Obsidian note."""
     from .obsidian import VaultError, export_day, notes_dir
 
     if not cfg.obsidian.get("enabled", True):
-        return
+        return False
     try:
         status = export_day(store, cfg, day, summarizer=lambda prompt, system: (model, text),
                             in_progress=day >= date.today(), force=True,
                             log=_file_logger(paths.log), git_cache=paths.root / "repos.json")
     except VaultError as e:
         _say(f"\nNot saved to Obsidian: {e}")
-        return
+        return False
     except OSError as e:
         _say(f"\nNot saved to Obsidian: {e.strerror or e}")
-        return
+        return False
     if status:
         print(f"\nSaved to {notes_dir(cfg.obsidian) / (day.isoformat() + '.md')}")
     else:
         _say("\nNot saved to Obsidian: a note with that name exists that DayPaw didn't write.")
+    return bool(status)
 
 
 def _git_allow() -> list:
@@ -320,7 +360,7 @@ def cmd_sync(args, paths: Paths) -> int:
     except (AccivelleError, ConfigError, OSError) as e:
         problem = str(e) if not isinstance(e, OSError) else f"Could not read the notes ({type(e).__name__})"
         state = load_state(paths.accivelle)
-        state["problem"] = problem
+        state["problem"], state["last_failure"] = problem, time.time()
         # Being offline for a while is normal. A lost sign-in, or a day without a sync, isn't.
         state["needs_you"] = isinstance(e, SignInNeeded) or time.time() - state.get("last_sync", 0) > 86400
         save_state(paths.accivelle, state)

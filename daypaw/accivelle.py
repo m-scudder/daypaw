@@ -3,7 +3,8 @@
 This is the only part of DayPaw that reaches the internet. It runs in its own
 process (`daypaw sync`), where netguard allows one host and nothing else.
 
-- Only finished notes (`daypaw_status: final`) are sent, without "My notes".
+- Only finished notes (`daypaw_status: final`), and today's once you have run
+  `daypaw summarize`, are sent, without "My notes".
 - Only `<folder>/YYYY-MM-DD.md` is ever read or written in Accivelle.
 - A note that was edited or deleted in Accivelle is left alone.
 - The sign-in key lives in the macOS Keychain, never in a file or the log.
@@ -30,7 +31,7 @@ from typing import Callable, Optional
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .netguard import ACCIVELLE_HOST
-from .obsidian import FINAL, MY_NOTES, read_existing, write_atomic
+from .obsidian import FINAL, IN_PROGRESS, MY_NOTES, STATUS_KEY, read_existing, write_atomic
 
 ORIGIN = f"https://{ACCIVELLE_HOST}"
 SCOPES = "notes:read notes:write offline_access"
@@ -365,11 +366,23 @@ class Notes:
 # -- what to send ------------------------------------------------------------
 
 def note_to_send(path: Path) -> Optional[str]:
-    """A finished DayPaw note without the owner's own "My notes", or None."""
-    status, _, ours, _ = read_existing(path)
-    if not ours or status != FINAL:
+    """A DayPaw note that is finished, or was summarized early, without the owner's "My notes"."""
+    status, _, ours, summary = read_existing(path)
+    if not ours or not (status == FINAL or (status == IN_PROGRESS and summary)):
         return None
     return path.read_text(encoding="utf-8").split("\n" + MY_NOTES, 1)[0].rstrip() + "\n"
+
+
+def _hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def fingerprint(text: str) -> str:
+    """Changes when the note should be sent again. Today's note is refreshed every
+    30 minutes, so until the day is over only a new summary counts."""
+    if f"\n{STATUS_KEY}: {IN_PROGRESS}\n" in text.split("\n---", 1)[0] + "\n":
+        text = IN_PROGRESS + text.split("\n## Summary\n", 1)[1].split("\n## ", 1)[0]
+    return _hash(text)
 
 
 def finished_notes(folder: Path):
@@ -404,8 +417,9 @@ def _same(a: str, b: str) -> bool:
     return a.strip() == b.strip()
 
 
-def _send(notes: Notes, day: date, text: str, before: Optional[dict]) -> tuple:
-    """(what happened, version in Accivelle)."""
+def _send(notes: Notes, day: date, text: str, before: Optional[dict], tried: list) -> tuple:
+    """(what happened, version in Accivelle). `tried` has the hashes of texts already sent
+    for this day without an answer, which may have arrived."""
     try:
         if before is None:
             return SENT, notes.create(day, text)
@@ -422,20 +436,29 @@ def _send(notes: Notes, day: date, text: str, before: Optional[dict]) -> tuple:
         if e.code == "NOT_FOUND":
             return LEFT_ALONE, ""
         raise
-    return (SENT if _same(there, text) else LEFT_ALONE), version
+    if _same(there, text):
+        return SENT, version
+    if _hash(there.strip()) in tried:  # ours, from a run that was cut off
+        return _send(notes, day, text, {"version": version}, [])
+    return LEFT_ALONE, version
 
 
 def sync(notes: Notes, folder: Path, state_path: Path, log: Callable[[str], None] = lambda m: None) -> dict:
-    """Send every finished day that is new or changed. Progress is saved after each note."""
+    """Send every day that is ready and new or changed. Progress is saved after each note."""
     state = load_state(state_path)
     days, done, failed = state["days"], {}, None
     for day, text in finished_notes(folder):
-        key, digest = day.isoformat(), hashlib.sha256(text.encode()).hexdigest()
+        key, digest = day.isoformat(), fingerprint(text)
         before = days.get(key)
         if before and (before["result"] == LEFT_ALONE or before["hash"] == digest):
             continue
+        tried = state.setdefault("unanswered", {}).setdefault(key, [])
+        earlier, attempt = list(tried), _hash(text.strip())
+        if attempt not in tried:
+            tried.append(attempt)
+            save_state(state_path, state)
         try:
-            result, version = _send(notes, day, text, before)
+            result, version = _send(notes, day, text, before, earlier)
         except ToolFailed as e:
             failed = f"{key} was refused by Accivelle ({e.code})"
             log(f"Accivelle: {failed}.")
@@ -444,6 +467,7 @@ def sync(notes: Notes, folder: Path, state_path: Path, log: Callable[[str], None
                 break
             continue
         days[key] = done[key] = {"hash": digest, "version": version, "result": result}
+        del state["unanswered"][key]
         save_state(state_path, state)
         log(f"Accivelle: {key} {result}.")
     state["last_sync"] = int(time.time())
