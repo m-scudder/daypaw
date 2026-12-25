@@ -139,11 +139,12 @@ def stop_sync() -> list[str]:
     return _unload_agent(SYNC_LABEL)
 
 
-def build_cat_plist(binary: Path, status_path: Path, every: int) -> bytes:
+def build_cat_plist(binary: Path, status_path: Path, sync_path: Path, every: int, stretch: int) -> bytes:
     """The desktop cat: watches status.json and visits when something new is logged."""
     return plistlib.dumps({
         "Label": CAT_LABEL,
-        "ProgramArguments": [str(binary), "--status", str(status_path), "--every", str(every)],
+        "ProgramArguments": [str(binary), "--status", str(status_path), "--sync", str(sync_path),
+                             "--every", str(every), "--stretch", str(stretch)],
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},
         "ProcessType": "Interactive",
@@ -151,9 +152,9 @@ def build_cat_plist(binary: Path, status_path: Path, every: int) -> bytes:
     })
 
 
-def start_cat(data_dir: Path, status_path: Path, every: int) -> Path:
+def start_cat(paths, every: int, stretch: int) -> Path:
     """Build the cat from source, then run it now and at every login."""
-    binary = data_dir / "daypaw-cat"
+    binary = paths.root / "daypaw-cat"
     fresh = binary.with_name("daypaw-cat.new")
     try:
         res = subprocess.run([XCRUN, "swiftc", "-O", "-o", str(fresh), str(Path(__file__).with_name("cat.swift"))],
@@ -164,15 +165,15 @@ def start_cat(data_dir: Path, status_path: Path, every: int) -> Path:
         os.replace(fresh, binary)
     finally:
         fresh.unlink(missing_ok=True)
-    return _load_agent(CAT_LABEL, build_cat_plist(binary, status_path, every))
+    return _load_agent(CAT_LABEL, build_cat_plist(binary, paths.status, paths.accivelle, every, stretch))
 
 
 def stop_cat() -> list[str]:
     return _unload_agent(CAT_LABEL)
 
 
-def call_cat() -> bool:
-    return _launchctl("kill", "SIGUSR1", f"gui/{os.getuid()}/{CAT_LABEL}").returncode == 0
+def call_cat(signal: str) -> bool:
+    return _launchctl("kill", signal, f"gui/{os.getuid()}/{CAT_LABEL}").returncode == 0
 
 
 def _launchctl(*args: str) -> subprocess.CompletedProcess:

@@ -54,6 +54,29 @@ class RecorderTests(unittest.TestCase):
             status = json.loads((self.root / "status.json").read_text())
             self.assertEqual(status["activities_logged"], expected, adapter.now)
 
+    def test_working_since_restarts_after_a_five_minute_break(self):
+        # (minutes from start, app, idle seconds) -> minutes at which the stretch began
+        seq = [(0, "Editor", 0, 0), (4, "Vault", 0, 0), (8, "Editor", 0, 0), (12, "Editor", 239, 0),
+               (12, "Editor", 0, 0), (17, "Editor", 295, 0), (18, "Editor", 360, 0), (19, "Editor", 0, 19),
+               (23, "Editor", 0, 19), (60, "Editor", 0, 60)]
+
+        class Adapter:
+            lock_apps = frozenset()
+
+            def sample(self, t):
+                return sample(t, app=self.app, title="a", idle=self.idle)
+
+        adapter = Adapter()
+        rec = self.make(adapter)
+        for minute, adapter.app, adapter.idle, began in seq:
+            self.clock.t = T0 + minute * 60
+            rec.tick()
+            status = json.loads((self.root / "status.json").read_text())
+            self.assertEqual((status["working_since"] - T0) / 60, began, (minute, adapter.idle))
+            self.assertEqual(status["state"], None if adapter.app == "Vault" else
+                             "idle" if adapter.idle >= 300 else "active")
+        self.assertNotIn("Vault", json.dumps(status))
+
     def test_title_gaps_are_counted_per_app_without_titles(self):
         from daypaw.models import Sample
 

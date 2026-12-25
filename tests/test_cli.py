@@ -84,8 +84,9 @@ class CatTests(unittest.TestCase):
         from pathlib import Path
         from daypaw import service
 
-        p = plistlib.loads(service.build_cat_plist(Path("/d/daypaw-cat"), Path("/d/status.json"), 120))
-        self.assertEqual(p["ProgramArguments"], ["/d/daypaw-cat", "--status", "/d/status.json", "--every", "120"])
+        p = plistlib.loads(service.build_cat_plist(Path("/d/daypaw-cat"), Path("/d/status.json"), Path("/d/accivelle.json"), 120, 5400))
+        self.assertEqual(p["ProgramArguments"], ["/d/daypaw-cat", "--status", "/d/status.json", "--sync", "/d/accivelle.json",
+                                                 "--every", "120", "--stretch", "5400"])
 
     def test_cat_source_has_no_network_or_database_code(self):
         from pathlib import Path

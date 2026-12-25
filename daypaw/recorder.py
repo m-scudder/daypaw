@@ -27,6 +27,7 @@ from .store import Store
 from .tracker import Tracker
 
 TICK_SECONDS = 5
+BREAK_SECONDS = 300  # this long without input counts as a break
 
 PAUSED = "paused"
 CONFIG_ERROR = "config-error"
@@ -65,6 +66,9 @@ class Recorder:
         self._problems: frozenset = frozenset()
         self.last_result: Optional[str] = None
         self.activities_logged = 0  # new active sessions since the recorder started
+        # Start of the current stretch without a break, and the last input seen.
+        self.working_since: Optional[int] = None
+        self._last_input: Optional[int] = None
         # Title gaps per app since the recorder started (app names only, never titles).
         self._gaps_since: Optional[int] = None
         self._seen: dict = {}
@@ -117,6 +121,7 @@ class Recorder:
             if code in PROBLEM_HELP and code not in sample.problems:
                 self._clear_report(code, "Permission problem resolved.")
 
+        self._note_input(now, sample.idle_seconds)
         if cfg.is_excluded(sample.app, sample.title, sample.url):
             self.tracker.interrupt()
             return EXCLUDED
@@ -128,6 +133,13 @@ class Recorder:
             self.activities_logged += 1
         self._count_gap(sample, now)
         return RECORDED
+
+    def _note_input(self, now: int, idle_seconds: float) -> None:
+        """Only times are kept, so excluded apps count as work without being recorded."""
+        last = now - int(idle_seconds)
+        if self._last_input is None or last - self._last_input >= BREAK_SECONDS:
+            self.working_since = last
+        self._last_input = last
 
     def _count_gap(self, sample, now: int) -> None:
         if sample.problems or sample.idle_seconds >= self.tracker.idle_threshold \
@@ -159,6 +171,8 @@ class Recorder:
             "pid": os.getpid(),
             "last_tick_utc": now,
             "last_result": result,
+            "state": self.tracker.current.state if self.tracker.current else None,
+            "working_since": self.working_since,
             "activities_logged": self.activities_logged,
             "problems": sorted(self._problems),
             "titles_seen": sum(self._seen.values()),

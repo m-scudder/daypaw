@@ -129,9 +129,11 @@ class SyncTests(unittest.TestCase):
         self.notes.fail[D1] = ToolFailed("CONTENT_TOO_LARGE")
         self.assertEqual(list(self.run_sync()), ["2026-03-03"])
         self.assertIn("CONTENT_TOO_LARGE", load_state(self.state)["problem"])
+        self.assertTrue(load_state(self.state)["needs_you"])
         self.notes.fail.clear()
         self.assertEqual(list(self.run_sync()), ["2026-03-02"])
         self.assertIsNone(load_state(self.state)["problem"])
+        self.assertFalse(load_state(self.state)["needs_you"])
 
     def test_connection_lost_midway_keeps_progress(self):
         self.write(D1, note())
@@ -272,6 +274,28 @@ class SetupTests(unittest.TestCase):
         p = plistlib.loads(service.build_sync_plist("/py", Path("/data")))
         self.assertEqual(p["ProgramArguments"][-1], "sync")
         self.assertEqual(p["Label"], "com.daypaw.accivelle")
+
+
+class NeedsYouTests(unittest.TestCase):
+    """A short time offline is normal; a lost sign-in or a day without a sync is not."""
+
+    def run_failing(self, error, last_sync):
+        import time
+        from daypaw import cli, netguard
+        from daypaw.paths import Paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = Paths(Path(tmp))
+            accivelle.save_state(paths.accivelle, {"days": {}, "connected": True, "last_sync": time.time() - last_sync})
+            with mock.patch.object(netguard, "install", return_value=[]), \
+                    mock.patch.object(accivelle, "sync", side_effect=error), mock.patch.object(cli, "_say"):
+                self.assertEqual(cli.cmd_sync(None, paths), 1)
+            return load_state(paths.accivelle)["needs_you"]
+
+    def test_needs_you(self):
+        self.assertFalse(self.run_failing(AccivelleError("offline"), 3600))
+        self.assertTrue(self.run_failing(AccivelleError("offline"), 90000))
+        self.assertTrue(self.run_failing(SignInNeeded("x"), 60))
 
 
 if __name__ == "__main__":
