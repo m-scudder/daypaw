@@ -80,10 +80,12 @@ Every 30 minutes, and at login, DayPaw writes one note per day to
 `daypaw connect` opens Accivelle in the browser. Sign in, keep **Add and edit
 notes** ticked and click **Allow**. From then on, a background job copies every
 finished day to `DayPaw/YYYY-MM-DD.md` in Accivelle, every 30 minutes and at login.
+`daypaw summarize` also copies that day right away, today included. The final
+version replaces it after midnight.
 
 - **Sent:** the whole finished note: summary, work log, commit messages, and page
   and window titles. The first run also sends the finished days already in the vault.
-- **Not sent:** today's unfinished note, anything under `## My notes`, and files
+- **Not sent:** today's note until you run `daypaw summarize`, anything under `## My notes`, and files
   DayPaw didn't write.
 - A note you edit or delete in Accivelle is left alone from then on.
 - Adding an exclusion later doesn't change notes already sent.

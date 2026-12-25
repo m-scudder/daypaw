@@ -86,6 +86,37 @@ class SyncTests(unittest.TestCase):
         self.assertNotIn("PRIVATE THOUGHT", text)
         self.assertNotIn("My notes", text)
 
+    def test_today_goes_once_per_summary_then_again_when_final(self):
+        def today(summary, details="windows", at="16:10"):
+            return note(status="in-progress", body=f"{summary}\n\n*Written by m on this Mac at {at}, "
+                        "before the day ended.*").replace("windows", details)
+        self.write(D1, today("First"))
+        self.run_sync()
+        self.assertNotIn("PRIVATE THOUGHT", self.notes.there[D1][1])
+        self.write(D1, today("First", details="more windows"))  # the 30-minute refresh
+        self.assertEqual(self.run_sync(), {})
+        self.write(D1, today("Second", at="18:00"))
+        self.run_sync()
+        self.assertIn("Second", self.notes.there[D1][1])
+        self.write(D1, note(body="Whole day"))
+        self.run_sync()
+        self.assertIn("Whole day", self.notes.there[D1][1])
+        self.assertEqual([c[0] for c in self.notes.calls], ["create", "update", "update"])
+
+    def test_lost_answer_then_refreshed_note_is_still_ours(self):
+        real = self.notes.create
+
+        def cut_off(day, text):
+            real(day, text)
+            raise AccivelleError("cut off")
+        self.write(D1, note(body="Early"))
+        with mock.patch.object(self.notes, "create", cut_off), self.assertRaises(AccivelleError):
+            self.run_sync()
+        self.write(D1, note(body="Later"))
+        self.assertEqual(self.run_sync()["2026-03-02"]["result"], SENT)
+        self.assertIn("Later", self.notes.there[D1][1])
+        self.assertEqual(load_state(self.state)["unanswered"], {})
+
     def test_unchanged_is_not_sent_again_and_changes_are(self):
         self.write(D1, note())
         self.run_sync()
@@ -296,6 +327,50 @@ class NeedsYouTests(unittest.TestCase):
         self.assertFalse(self.run_failing(AccivelleError("offline"), 3600))
         self.assertTrue(self.run_failing(AccivelleError("offline"), 90000))
         self.assertTrue(self.run_failing(SignInNeeded("x"), 60))
+
+
+class SendAfterSummarizeTests(unittest.TestCase):
+    def run_it(self, kick, connected=True, before=None):
+        import contextlib
+        import io
+        from daypaw import cli
+        from daypaw.paths import Paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths, vault = Paths(Path(tmp)), Path(tmp) / "v"
+            vault.mkdir()
+            (vault / f"{D1}.md").write_text(note(), encoding="utf-8")
+            accivelle.save_state(paths.accivelle, {"days": before or {}, "connected": connected})
+            out = io.StringIO()
+            with mock.patch("daypaw.obsidian.notes_dir", return_value=vault), \
+                    mock.patch.object(service, "sync_now", side_effect=lambda: kick(paths, vault)) as kicked, \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                cli._send_to_accivelle(mock.Mock(), paths, D1, wait=2)
+            return out.getvalue(), kicked.call_count
+
+    def test_messages(self):
+        def works(paths, vault):
+            sync(FakeNotes(), vault, paths.accivelle)
+            state = load_state(paths.accivelle)
+            accivelle.save_state(paths.accivelle, {**state, "connected": True})
+            return True
+
+        def fails(paths, vault):
+            accivelle.save_state(paths.accivelle, {"days": {}, "connected": True, "problem": "offline", "last_failure": 5})
+            return True
+        def slow_after_old_problem(paths, vault):  # mid-run, the previous problem is still saved
+            accivelle.save_state(paths.accivelle, {"days": {}, "connected": True, "problem": "old"})
+            threading.Timer(0.8, works, (paths, vault)).start()
+            return True
+        self.assertIn("Copied to Accivelle", self.run_it(works)[0])
+        self.assertIn("Copied to Accivelle", self.run_it(slow_after_old_problem)[0])
+        self.assertIn("offline", self.run_it(fails)[0])
+        self.assertIn("daypaw connect", self.run_it(lambda *_: False)[0])
+        self.assertEqual(self.run_it(works, connected=False), ("", 0))
+        left = {str(D1): {"hash": "x", "version": "", "result": LEFT_ALONE}}
+        out, kicks = self.run_it(works, before=left)
+        self.assertIn("leaves it alone", out)
+        self.assertEqual(kicks, 0)
 
 
 if __name__ == "__main__":
