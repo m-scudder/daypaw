@@ -2,7 +2,8 @@
 
 A private activity logger for macOS and Windows. Every 5 seconds it notes the
 app in front, its window title, and how long since you last touched the
-keyboard or mouse. Python 3 standard library only. Nothing leaves your machine.
+keyboard or mouse. Python 3 standard library only. Nothing leaves your machine
+unless you connect Accivelle or keep the notes in a synced vault.
 
 ## Everyday use
 
@@ -14,6 +15,8 @@ daypaw summarize --dry-run   # show exactly what would go to the model, send not
 daypaw digest                # the same data as text, to read or paste anywhere
 daypaw export                # write daily notes to the Obsidian vault (runs every 30 min)
 daypaw export --date yesterday   # rewrite one day's note
+daypaw connect               # copy finished days to Accivelle (approve once)
+daypaw sync / daypaw disconnect  # send now / stop and forget the sign-in
 daypaw pause / daypaw resume # stop and restart recording
 daypaw status                # running? paused? permissions OK?
 daypaw install / uninstall   # start at login (on by default after install)
@@ -71,6 +74,25 @@ Every 30 minutes, and at login, DayPaw writes one note per day to
   the refusal. Those notes, including window titles and summaries, are then
   uploaded by that sync service, not by DayPaw.
 
+## Accivelle
+
+`daypaw connect` opens Accivelle in the browser. Sign in, keep **Add and edit
+notes** ticked and click **Allow**. From then on, a background job copies every
+finished day to `DayPaw/YYYY-MM-DD.md` in Accivelle, every 30 minutes and at login.
+
+- **Sent:** the whole finished note: summary, work log, commit messages, and page
+  and window titles. The first run also sends the finished days already in the vault.
+- **Not sent:** today's unfinished note, anything under `## My notes`, and files
+  DayPaw didn't write.
+- A note you edit or delete in Accivelle is left alone from then on.
+- Adding an exclusion later doesn't change notes already sent.
+- The sign-in key is kept in the macOS Keychain. Accivelle has no write-only
+  access, so the key could read other notes; DayPaw only asks for its own.
+- `daypaw disconnect` stops the job, deletes the key and cancels it in Accivelle.
+  Notes already there stay.
+- The folder can be changed with `"accivelle": {"folder": "DayPaw"}` in
+  `config.json`. The address is fixed in `daypaw/netguard.py`.
+
 ## Coding and web detail
 
 **Coding (local git).** Each note has a *Coding* section for every repository
@@ -115,18 +137,21 @@ control each browser.
 - **Midnight**: sessions are split at local midnight (DST-aware). Storage is
   UTC; reports are local time.
 
-## Privacy: no network
+## Privacy and network
 
 - The recorder and the reports install a Python audit hook (PEP 578) that
   refuses every network socket, DNS lookup and URL before it happens, and allows
   only named programs to start (`osascript` on macOS).
-- `summarize` is the one exception. It may connect only to `127.0.0.1`/`::1`,
+- `summarize` and `export` may connect only to `127.0.0.1`/`::1`,
   where Ollama runs. Remote hosts, redirects and proxies are refused, and so are
   Ollama "cloud" models, which forward prompts to ollama.com. If Ollama isn't
   running, DayPaw starts `ollama serve` on 127.0.0.1 for that one request and
   stops it afterwards.
-- `tests/test_network.py` checks both rules: no networking imports outside the
-  Ollama client, and the guard blocking real connection attempts.
+- `sync` runs in its own process and may connect only to Accivelle, on port 443,
+  at addresses looked up before the guard starts. `connect` may also use
+  `127.0.0.1`, where the browser returns after you approve.
+- `tests/test_network.py` checks these rules: no networking imports outside the
+  Ollama and Accivelle clients, and the guard blocking real connection attempts.
 
 ## OS permissions
 

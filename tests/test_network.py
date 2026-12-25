@@ -1,6 +1,6 @@
-"""Nothing leaves the machine.
+"""Nothing leaves the machine except finished notes, to Accivelle only.
 
-1. Static: only daypaw/llm.py may use a networking module, and only http.client.
+1. Static: only llm.py (Ollama) and accivelle.py may use networking modules.
 2. Runtime: the audit-hook guard blocks every non-loopback connection and DNS
    lookup *before* it happens. Each check runs in a child Python process,
    because audit hooks cannot be removed. Blocked targets are reserved
@@ -20,7 +20,7 @@ PKG = ROOT / "daypaw"
 NETWORK_MODULES = {"socket", "ssl", "http", "urllib", "ftplib", "smtplib", "poplib", "imaplib",
                    "telnetlib", "xmlrpc", "socketserver", "asyncio", "requests", "httpx", "aiohttp",
                    "websocket", "websockets", "webbrowser", "nntplib"}
-ALLOWED = {"llm.py": {"http"}, "netguard.py": {"socket"}}
+ALLOWED = {"llm.py": {"http"}, "netguard.py": {"socket"}, "accivelle.py": {"http", "socket", "ssl"}}
 
 
 PURE_PARSERS = {"urllib.parse"}  # string parsing only, no connections
@@ -107,6 +107,54 @@ class RuntimeGuardTests(unittest.TestCase):
             print(",".join(out))
         """)
         self.assertEqual(res.stdout.strip(), "local:ok,remote:blocked,dns:blocked,http:blocked", res.stderr)
+
+    def test_accivelle_mode_reaches_only_its_pinned_addresses(self):
+        res = run_child("""
+            import socket
+            from daypaw import netguard
+            from daypaw.netguard import NetworkBlocked, make_hook
+            for mode in (netguard.ACCIVELLE, netguard.ACCIVELLE_SIGN_IN):
+                hook = make_hook(mode, [], ["192.0.2.7"])
+                out = []
+                for name, event, args in [
+                    ("pinned", "socket.connect", (None, ("192.0.2.7", 443))),
+                    ("other-port", "socket.connect", (None, ("192.0.2.7", 80))),
+                    ("other-ip", "socket.connect", (None, ("192.0.2.8", 443))),
+                    ("dns", "socket.getaddrinfo", ("example.invalid", 443, 0, 0, 0)),
+                    ("dns-host", "socket.getaddrinfo", (netguard.ACCIVELLE_HOST, 443, 0, 0, 0)),
+                    ("local", "socket.connect", (None, ("127.0.0.1", 80))),
+                    ("listen-all", "socket.bind", (None, ("0.0.0.0", 0))),
+                    ("listen-local", "socket.bind", (None, ("127.0.0.1", 0))),
+                    ("url", "urllib.Request", ("https://192.0.2.7/", None, {}, "GET")),
+                ]:
+                    try:
+                        hook(event, args); out.append(name)
+                    except NetworkBlocked:
+                        pass
+                print(mode, ",".join(out))
+            for mode in (netguard.OFFLINE, netguard.LOOPBACK):  # pinning means nothing elsewhere
+                try:
+                    make_hook(mode, [], ["192.0.2.7"])("socket.connect", (None, ("192.0.2.7", 443))); print("ALLOWED")
+                except NetworkBlocked:
+                    pass
+        """)
+        self.assertEqual(res.stdout.split("\n")[:-1], [
+            "accivelle pinned", "accivelle-sign-in pinned,local,listen-local"], res.stderr)
+
+    def test_accivelle_mode_without_internet_reaches_nothing(self):
+        res = run_child("""
+            import socket
+            from daypaw import netguard
+            def down(*a, **k): raise socket.gaierror("offline")
+            real, socket.getaddrinfo = socket.getaddrinfo, down
+            print(netguard.install(netguard.ACCIVELLE))
+            socket.getaddrinfo = real
+            try:
+                socket.socket(socket.AF_INET); print("ALLOWED")
+            except PermissionError:
+                print("blocked")
+        """)
+        self.assertEqual(res.stdout.split(), ["[]", "blocked"], res.stderr)
 
     def test_subprocess_allow_list(self):
         res = run_child("""

@@ -13,6 +13,7 @@ from typing import Optional
 
 LABEL = "com.daypaw.recorder"
 EXPORT_LABEL = "com.daypaw.export"
+SYNC_LABEL = "com.daypaw.accivelle"
 EXPORT_INTERVAL = 1800  # seconds between Obsidian exports
 LAUNCHCTL = "/bin/launchctl"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -112,6 +113,30 @@ def build_export_plist(python: str, data_dir: Path) -> bytes:
     })
 
 
+def build_sync_plist(python: str, data_dir: Path) -> bytes:
+    """Copy finished notes to Accivelle. Its own process: the only one allowed online."""
+    return plistlib.dumps({
+        "Label": SYNC_LABEL,
+        "ProgramArguments": [python, "-m", "daypaw", "--data-dir", str(data_dir), "sync"],
+        "WorkingDirectory": str(PROJECT_ROOT),
+        "EnvironmentVariables": {"PYTHONPATH": str(PROJECT_ROOT), "PYTHONUNBUFFERED": "1"},
+        "RunAtLoad": True,
+        "StartInterval": EXPORT_INTERVAL,
+        "ProcessType": "Background",
+        "LowPriorityIO": True,
+        "StandardOutPath": str(data_dir / "sync.out"),
+        "StandardErrorPath": str(data_dir / "sync.err"),
+    })
+
+
+def start_sync(data_dir: Path) -> Path:
+    return _load_agent(SYNC_LABEL, build_sync_plist(sys.executable, data_dir))
+
+
+def stop_sync() -> list[str]:
+    return _unload_agent(SYNC_LABEL)
+
+
 def _launchctl(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run([LAUNCHCTL, *args], capture_output=True, text=True)
 
@@ -187,6 +212,8 @@ def install_mac(data_dir: Path) -> list[str]:
     notes = [f"Recorder installed as a login item: {plist}"]
     export = _load_agent(EXPORT_LABEL, build_export_plist(python, data_dir))
     notes.append(f"Obsidian export runs every {EXPORT_INTERVAL // 60} minutes: {export}")
+    if mac_plist_path(SYNC_LABEL).exists():  # only there once `daypaw connect` has succeeded
+        notes.append(f"Accivelle sync runs every {EXPORT_INTERVAL // 60} minutes: {start_sync(data_dir)}")
     launcher = install_launcher(python)
     if launcher:
         notes.append(f"Command installed: {launcher} (run `daypaw today`)")
@@ -194,7 +221,7 @@ def install_mac(data_dir: Path) -> list[str]:
 
 
 def uninstall_mac() -> list[str]:
-    notes = _unload_agent(LABEL) + _unload_agent(EXPORT_LABEL)
+    notes = _unload_agent(LABEL) + _unload_agent(EXPORT_LABEL) + _unload_agent(SYNC_LABEL)
     launcher = Path.home() / ".local" / "bin" / "daypaw"
     if launcher.exists() and "DayPaw command-line launcher" in launcher.read_text(errors="replace"):
         launcher.unlink()

@@ -33,3 +33,5 @@ class Paths:
         self.lock = self.root / "recorder.lock"
         self.log = self.root / "daypaw.log"
         self.status = self.root / "status.json"
+        self.accivelle = self.root / "accivelle.json"
+        self.sync_lock = self.root / "accivelle.lock"
