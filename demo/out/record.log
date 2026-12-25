@@ -1,0 +1,143 @@
++ '[' true = true ']'
+++ dirname ./demo/record.sh
++ cd ./demo/..
++ OUT=/Users/runner/work/daypaw/daypaw/demo/out
++ W=/tmp/daypaw-demo
++ mkdir -p /Users/runner/work/daypaw/daypaw/demo/out /tmp/daypaw-demo
++ rm -f '/tmp/daypaw-demo-*'
++ sed 's/w\.sharingType = \.none/w.sharingType = .readOnly/' daypaw/cat.swift
++ grep -c 'sharingType = .readOnly' /tmp/daypaw-demo/cat.swift
+1
++ C=1808
++ APP=/tmp/daypaw-demo/Windows.app/Contents
++ mkdir -p /tmp/daypaw-demo/Windows.app/Contents/MacOS
++ swiftc -O /tmp/daypaw-demo/cat.swift -o /tmp/daypaw-demo/cat
++ swiftc -parse-as-library -O demo/Windows.swift -o /tmp/daypaw-demo/Windows.app/Contents/MacOS/Windows
++ cat
++ codesign -s - -f /tmp/daypaw-demo/Windows.app
++ wait 1808
++ D='/Users/runner/Library/Application Support/DayPaw'
+++ python3 demo/seed.py '/Users/runner/Library/Application Support/DayPaw' /Users/runner/Projects
++ DAY=2026-12-24
++ echo 2026-12-24
+2026-12-24
++ tee /Users/runner/work/daypaw/daypaw/demo/out/today.txt
++ python3 -m daypaw today --date yesterday
+DayPaw · Thursday 24 Dec 2026 (local time)
+Active 7h 25m · Idle 0s · First 09:05 · Last 17:25
+
+Active time by app
+    4h 42m   63.4%  Code
+    1h 44m   23.4%  Google Chrome
+       34m    7.6%  Notes
+       25m    5.6%  Zoom
+
+Active time by app and title
+    2h 29m  Code — orders.js — crumb-bakery-site
+    1h 32m  Code — menu.html — crumb-bakery-site
+       41m  Code — opening-hours.html — crumb-bakery-site
+       38m  Google Chrome — Launch checklist - Google Sheets
+       34m  Notes — Bakery site: what is left
+       26m  Google Chrome — Crumb Bakery homepage - Figma
+       25m  Zoom — Call with Crumb Bakery
+       22m  Google Chrome — How to round prices in JavaScript - Stack Overflow
+       18m  Google Chrome — Order cut-off times - Google Docs
++ date +%T
+12:55:08
++ python3 -m daypaw export --date yesterday
++ date +%T
+13:00:55
++ NOTE=/Users/runner/Projects/vault/Daily/2026-12-24.md
++ cp /Users/runner/Projects/vault/Daily/2026-12-24.md /Users/runner/work/daypaw/daypaw/demo/out/note.md
++ head -45 /Users/runner/Projects/vault/Daily/2026-12-24.md
+---
+date: 2026-12-24
+weekday: Thursday
+active_minutes: 445
+idle_minutes: 0
+first_activity: "09:05"
+last_activity: "17:25"
+commits: 4
+repos: ["crumb-bakery-site"]
+top_apps: ["Code", "Google Chrome", "Notes"]
+web_services: ["Google Sheets", "Figma", "Stack Overflow", "Google Docs"]
+title_coverage: 100
+app_switches: 9
+summary_model: "llama3.2:3b"
+daypaw_status: final
+tags: [daypaw]
+---
+
+# Thursday 24 December 2026
+
+**Active** 7h 25m · **Idle** 0s · 09:05–17:25
+
+## Summary
+
+**Done**
+- **crumb-bakery-site**: Add the menu page with today's bakes (in (top level)), Take cake orders until 6 pm the day before (in (top level)), Round order totals to the nearest rupee (in (top level)), Show holiday opening hours (in (top level))
+- **crumb-bakery-site**: Launch checklist (in (top level)), Order cut-off times (in (top level))
+
+**In progress**
+- **crumb-bakery-site**: Orders and cake orders functionality
+- **crumb-bakery-site**: Holiday opening hours and cake order system
+
+**Also worked on**
+- Launch checklist (Google Sheets) (38m)
+- Crumb Bakery homepage (Figma) (26m)
+- How to round prices in JavaScript (Stack Overflow) (22m)
+- Order cut-off times (Google Docs) (18m)
+- Bakery site: what is left (Notes) (34m)
+- Call with Crumb Bakery (Zoom) (25m)
+
+**Time**
+- 4h 42m in Code, 1h 44m in Google Chrome, 34m in Notes
+
+*Written by llama3.2:3b on this Mac.*
+
++ pkill ollama
++ defaults write com.apple.finder CreateDesktop -bool false
++ killall Finder
++ defaults write com.apple.dock autohide -bool true
++ killall Dock
++ sleep 2
++ osascript -e 'tell application "System Events" to tell every desktop to set picture to "/Users/runner/work/daypaw/daypaw/demo/wallpaper.png"'
++ sleep 2
+++ date +%s
++ echo '{"last_tick_utc": 1798203724, "last_result": "recorded", "state": "active", "problems": [], "activities_logged": 41}'
++ open /tmp/daypaw-demo/Windows.app --args /Users/runner/Projects/vault/Daily/2026-12-24.md
++ sleep 4
++ screencapture -x /Users/runner/work/daypaw/daypaw/demo/out/before.png
++ R=8253
++ sleep 3
++ screencapture -v -V 17 -x /tmp/daypaw-demo/raw.mov
++ touch /tmp/daypaw-demo-go
++ sleep 0.6
++ K=8357
++ sleep 5.8
++ /tmp/daypaw-demo/cat --status /tmp/daypaw-demo/status.json
+visit logged
++ touch /tmp/daypaw-demo-note
++ sleep 1.2
++ screencapture -x /Users/runner/work/daypaw/daypaw/demo/out/note.png
++ sleep 1.2
++ touch /tmp/daypaw-demo-scroll
++ wait 8253
++ echo 'recorder ended: 0'
+recorder ended: 0
++ screencapture -x /Users/runner/work/daypaw/daypaw/demo/out/after.png
++ kill 8357
++ cp /tmp/daypaw-demo/raw.mov /Users/runner/work/daypaw/daypaw/demo/out/daypaw-raw.mov
+./demo/record.sh: line 36:  8357 Terminated: 15          "$W/cat" --status "$W/status.json"
++ ls -la /Users/runner/work/daypaw/daypaw/demo/out
+total 12320
+drwxr-xr-x  9 runner  staff      288 Dec 25 13:01 .
+drwxr-xr-x  7 runner  staff      224 Dec 25 12:54 ..
+-rw-r--r--@ 1 runner  staff   484997 Dec 25 13:01 after.png
+-rw-r--r--@ 1 runner  staff   350932 Dec 25 13:01 before.png
+-rw-r--r--  1 runner  staff  4956221 Dec 25 13:01 daypaw-raw.mov
+-rw-r--r--  1 runner  staff     3810 Dec 25 13:00 note.md
+-rw-r--r--@ 1 runner  staff   488189 Dec 25 13:01 note.png
+-rw-r--r--  1 runner  staff     4837 Dec 25 13:01 record.log
+-rw-r--r--  1 runner  staff      786 Dec 25 12:55 today.txt
++ exit 0

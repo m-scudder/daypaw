@@ -1,0 +1,19 @@
+DayPaw · Thursday 24 Dec 2026 (local time)
+Active 7h 25m · Idle 0s · First 09:05 · Last 17:25
+
+Active time by app
+    4h 42m   63.4%  Code
+    1h 44m   23.4%  Google Chrome
+       34m    7.6%  Notes
+       25m    5.6%  Zoom
+
+Active time by app and title
+    2h 29m  Code — orders.js — crumb-bakery-site
+    1h 32m  Code — menu.html — crumb-bakery-site
+       41m  Code — opening-hours.html — crumb-bakery-site
+       38m  Google Chrome — Launch checklist - Google Sheets
+       34m  Notes — Bakery site: what is left
+       26m  Google Chrome — Crumb Bakery homepage - Figma
+       25m  Zoom — Call with Crumb Bakery
+       22m  Google Chrome — How to round prices in JavaScript - Stack Overflow
+       18m  Google Chrome — Order cut-off times - Google Docs
