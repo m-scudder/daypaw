@@ -447,7 +447,7 @@ def sync(notes: Notes, folder: Path, state_path: Path, log: Callable[[str], None
         save_state(state_path, state)
         log(f"Accivelle: {key} {result}.")
     state["last_sync"] = int(time.time())
-    state["problem"] = failed
+    state["problem"], state["needs_you"] = failed, failed is not None
     save_state(state_path, state)
     return done
 

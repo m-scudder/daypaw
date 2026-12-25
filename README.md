@@ -17,6 +17,7 @@ daypaw export                # write daily notes to the Obsidian vault (runs eve
 daypaw export --date yesterday   # rewrite one day's note
 daypaw connect               # copy finished days to Accivelle (approve once)
 daypaw sync / daypaw disconnect  # send now / stop and forget the sign-in
+daypaw cat on / off / now / demo  # a small desktop cat with four moods
 daypaw pause / daypaw resume # stop and restart recording
 daypaw status                # running? paused? permissions OK?
 daypaw install / uninstall   # start at login (on by default after install)
@@ -92,6 +93,26 @@ finished day to `DayPaw/YYYY-MM-DD.md` in Accivelle, every 30 minutes and at log
   Notes already there stay.
 - The folder can be changed with `"accivelle": {"folder": "DayPaw"}` in
   `config.json`. The address is fixed in `daypaw/netguard.py`.
+
+## The cat (macOS)
+
+`daypaw cat on` starts a small cat at the bottom right of the screen. It has four
+moods; `daypaw cat demo` shows them all.
+
+| When | What it does |
+|---|---|
+| Something new is logged | Strolls in and waves, at most every 2 minutes (`--every 10` makes it rarer) |
+| 90 minutes of work without a 5-minute break | Stretches, then again every hour until you take one (`--stretch 60`, or `0` for never) |
+| You are idle, or DayPaw is paused | Naps until you are back, but not while a film or call keeps the display awake |
+| Something is broken for a minute | Looks worried and says what, then again every hour: not recording, permission missing, broken settings, or Accivelle sync stopped |
+
+- Clicks pass through it and it never takes focus, so it isn't logged itself.
+- It uses only counts, times and problem flags from `status.json` and
+  `accivelle.json`, never app names or titles.
+- With Reduce Motion on, it fades in and out instead of walking.
+- It asks macOS to stay out of screenshots and screen sharing, but some apps
+  may still show it. Use `daypaw cat off` before presenting.
+- It is built from `daypaw/cat.swift`, which needs Apple's command line tools.
 
 ## Coding and web detail
 

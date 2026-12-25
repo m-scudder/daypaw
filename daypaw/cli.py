@@ -271,7 +271,7 @@ def cmd_connect(args, paths: Paths) -> int:
         _say(f"daypaw: {e}")
         return 1
     state = load_state(paths.accivelle)
-    state["problem"] = None
+    state["problem"], state["needs_you"] = None, False
     state["connected"] = True
     save_state(paths.accivelle, state)
     start_sync(paths.root)
@@ -298,7 +298,7 @@ def cmd_disconnect(args, paths: Paths) -> int:
 
 
 def cmd_sync(args, paths: Paths) -> int:
-    from .accivelle import SECURITY, AccivelleError, Notes, load_state, save_state, sync
+    from .accivelle import SECURITY, AccivelleError, Notes, SignInNeeded, load_state, save_state, sync
     from .config import ConfigError, load_config
     from .obsidian import notes_dir
     from .service import AlreadyRunning, SingleInstance
@@ -321,6 +321,8 @@ def cmd_sync(args, paths: Paths) -> int:
         problem = str(e) if not isinstance(e, OSError) else f"Could not read the notes ({type(e).__name__})"
         state = load_state(paths.accivelle)
         state["problem"] = problem
+        # Being offline for a while is normal. A lost sign-in, or a day without a sync, isn't.
+        state["needs_you"] = isinstance(e, SignInNeeded) or time.time() - state.get("last_sync", 0) > 86400
         save_state(paths.accivelle, state)
         log(f"Accivelle: {problem}")
         _say(f"daypaw: {problem}")
@@ -345,6 +347,34 @@ def _accivelle_status(paths: Paths) -> str:
     if state.get("last_sync"):
         text += time.strftime(", last sync %d %b %H:%M", time.localtime(state["last_sync"]))
     return text + (f"\n               Problem: {state['problem']}" if state.get("problem") else "")
+
+
+def cmd_cat(args, paths: Paths) -> int:
+    if sys.platform != "darwin":
+        raise SystemExit("daypaw: the cat lives on macOS only")
+    from . import service
+
+    netguard.install(netguard.OFFLINE, [service.LAUNCHCTL, service.XCRUN])
+    if args.action == "off":
+        print("The cat has gone home." if service.stop_cat() else "The cat wasn't here.")
+    elif args.action == "now":
+        if not service.call_cat("SIGUSR1"):
+            _say("daypaw: the cat isn't here yet. Run `daypaw cat on`.")
+            return 1
+    elif args.action == "demo":
+        if not service.call_cat("SIGUSR2"):
+            _say("daypaw: the cat isn't here yet. Run `daypaw cat on`.")
+            return 1
+    else:
+        if args.every < 0 or args.stretch < 0:
+            raise SystemExit("daypaw: --every and --stretch must be 0 or more minutes")
+        try:
+            service.start_cat(paths, round(args.every * 60), round(args.stretch * 60))
+        except RuntimeError as e:
+            _say(f"daypaw: {e}")
+            return 1
+        print(f"The cat visits when DayPaw logs something new, at most every {args.every:g} min.")
+    return 0
 
 
 def cmd_pause(args, paths: Paths) -> int:
@@ -535,6 +565,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("connect", help="macOS: copy finished days to Accivelle (approve once in the browser)").set_defaults(func=cmd_connect)
     sub.add_parser("sync", help="send finished days to Accivelle now (runs every 30 min once connected)").set_defaults(func=cmd_sync)
     sub.add_parser("disconnect", help="stop sending to Accivelle and forget the sign-in").set_defaults(func=cmd_disconnect)
+    c = sub.add_parser("cat", help="macOS: a small cat that visits your screen when something is logged")
+    c.add_argument("action", choices=["on", "off", "now", "demo"], help="demo shows every mood")
+    c.add_argument("--stretch", type=float, default=90,
+                   help="minutes of work before it suggests a break (default 90, 0 for never)")
+    c.add_argument("--every", type=float, default=2, help="least minutes between visits (default 2)")
+    c.set_defaults(func=cmd_cat)
     sub.add_parser("pause", help="stop recording until `resume`").set_defaults(func=cmd_pause)
     sub.add_parser("resume", help="continue recording").set_defaults(func=cmd_resume)
     sub.add_parser("status", help="is the recorder running, permissions").set_defaults(func=cmd_status)
