@@ -29,7 +29,7 @@ MAX_ALSO = 6
 MAX_SUBJECTS = 15      # commit messages per project given to the model
 MIN_ITEM = 60          # seconds before something is worth a line
 MIN_SITE = 180         # ... for an ordinary web page
-MIN_CHAT = 300         # ... for a chat channel or unnamed meetings
+MIN_CHAT = 300         # ... for Slack, unnamed meetings or unnamed coding
 
 PLAIN = "DayPaw"       # the "model" of a summary no model worked on
 
@@ -55,13 +55,12 @@ _SEARCH = re.compile(r"(?:^|\.)(?:google\.[a-z.]+|bing\.com|duckduckgo\.com|sear
 
 _MEETINGS = {"zoom.us", "zoom", "microsoft teams", "teams", "webex", "facetime"}
 _MAIL = {"mail", "microsoft outlook", "outlook", "spark", "thunderbird"}
-_SILENT_APPS = {  # editors and terminals count through their repository; the rest hold nothing to report
-    "code", "visual studio code", "code - insiders", "cursor", "windsurf", "zed", "xcode", "android studio",
-    "intellij idea", "pycharm", "webstorm", "goland", "sublime text", "vim", "neovim", "terminal", "iterm2",
-    "iterm", "warp", "ghostty", "kitty", "alacritty", "wezterm", "windowsterminal", "powershell", "finder",
+_SILENT_APPS = {  # nothing in these to report; editors and terminals are handled on their own
+    "finder",
     "explorer", "system settings", "system preferences", "settings", "passwords", "1password", "bitwarden",
     "keychain access", "whatsapp", "messages", "telegram", "signal", "discord", "spotify", "music", "tv",
-    "photos", "app store", "youtube", "netflix", "podcasts", "books", "steam", "notes", "stickies", "preview", "calendar", "activity monitor", "simulator", "cisco secure client", "loginwindow",
+    "photos", "app store", "youtube", "netflix", "podcasts", "books", "steam", "notes", "stickies", "preview",
+    "calendar", "activity monitor", "simulator", "cisco secure client", "loginwindow", "lens",
 }
 # Travel plans live in ordinary documents and chats. Checked only for windows that
 # don't belong to a project, so working on a travel app still counts.
@@ -71,7 +70,8 @@ _EMPTY_TITLES = {
     "dashboard", "loading", "new chat", "new session", "zoom", "zoom workplace", "projects", "recents",
     "downloads", "documents", "welcome", "code", "obsidian", "completed", "agile board", "portal", "index", "private window", "private page", "plugins", "general",
 }
-_MEETING_TITLES = {"zoom meeting", "meeting", "zoom webinar", "microsoft teams meeting"}
+UNNAMED = "Coding or AI chats with no project shown"
+_MEETING_TITLES = {"zoom floating video window", "zoom meeting", "meeting", "zoom webinar", "microsoft teams meeting"}
 _TICKET = re.compile(r"^\W*([A-Z][A-Z0-9]{1,11}-\d+)\b[\]\s:·|-]*(.*)$")
 _CHANNEL = re.compile(r"^(.+?) \(Channel\)")
 _SEPARATOR = re.compile(r"\s+[|·•–—-]\s+")
@@ -122,7 +122,7 @@ class Item:
 def _read(app: str, title: str, url: str) -> Optional[Item]:
     """What a stretch of time was spent on, or None when it says nothing about work."""
     name = (app or "").strip()
-    low = name.casefold().removesuffix(".exe").removesuffix(".app")
+    low = gitwork.app_key(name)
     if web.is_browser(name):
         return _read_page(title, url)
     if low in _MAIL:
@@ -133,13 +133,20 @@ def _read(app: str, title: str, url: str) -> Optional[Item]:
             return Item("Meetings", kind="chat")
         return None if t.casefold() in _EMPTY_TITLES else Item(t, "meeting", kind="meeting")
     if low == "slack":
-        m = _CHANNEL.match(title or "")  # direct messages hold people's names, so only channels
-        return Item(f"#{m.group(1).strip()}", "Slack", kind="chat") if m else None
+        m = _CHANNEL.match(title or "")  # direct messages hold people's names, so only channels are named
+        return Item(f"#{m.group(1).strip()}" if m else "", "Slack", kind="chat")
+    if low in gitwork._EDITORS:
+        topic = _SEPARATOR.split(title or "")[0].strip()  # an editor's AI chat: "Fix the login — my workspace"
+        if len(topic.split()) >= 3 and not re.search(r"\.\w{1,5}\b|[()]", topic):
+            return Item(topic, name, kind="assistant")
+        return Item(UNNAMED, kind="unnamed")
+    if low in gitwork._TERMINALS:
+        return Item(UNNAMED, kind="unnamed")
     if low in _SILENT_APPS:
         return None
     t = _tidy_title(title, name)
     if t.casefold() in _EMPTY_TITLES or t.casefold() == low:
-        return None
+        return Item(UNNAMED, kind="unnamed") if name in _ASSISTANTS else None
     return Item(t, name, kind="assistant" if name in _ASSISTANTS else "doc")
 
 
@@ -264,11 +271,11 @@ def group(items: list) -> list:
     tickets = [i for i in left if i.kind == "ticket" and _TICKET.match(i.name)]
     # A ticket's prefix (PAY-212) names a tracker, not a client.
     names = [_TICKET.sub(r"\2", i.name) if i in tickets else i.name
-             for i in left if i.kind not in ("chat", "review")]
+             for i in left if i.kind not in ("chat", "review", "unnamed")]
     hosts = {i.host for i in left if i.kind == "site"}
     known = [(_host_name(h), tuple(w.casefold() for w in _words(_host_name(h)))) for h in hosts if _host_name(h) != h]
     for text, key in known + _shared_names(names):
-        mine = [i for i in left if i.kind not in ("chat", "review")
+        mine = [i for i in left if i.kind not in ("chat", "review", "unnamed")
                 and (_has(key, i.name) or (i.kind == "site" and _host_name(i.host) == text))]
         if len(mine) < 2 and not (mine and text in [k[0] for k in known]):
             continue
@@ -286,10 +293,15 @@ def group(items: list) -> list:
         out.append(Also(text, sum(i.seconds for i in mine), _distinct(shown)[:4]))
 
     tickets = [i for i in left if i in tickets]
-    if len(tickets) >= 3:
+    if len(tickets) >= 2:
         left = [i for i in left if i not in tickets]
         out.append(Also("Tickets", sum(i.seconds for i in tickets),
                         _distinct([i.name for i in sorted(tickets, key=lambda i: -i.seconds)])[:4]))
+
+    slack = sorted((i for i in left if i.kind == "chat" and i.where == "Slack"), key=lambda i: -i.seconds)
+    if slack:  # private chats count towards the time without being named
+        left = [i for i in left if i not in slack]
+        out.append(Also("Slack", sum(i.seconds for i in slack), [i.name for i in slack if i.name][:4]))
 
     sites: dict = defaultdict(list)
     for i in left:
@@ -309,8 +321,14 @@ def group(items: list) -> list:
             out.append(Also(brand or host or "Other pages", total,
                             _distinct([page for (page, _), _ in split if page != brand
                                        and page.casefold() not in _EMPTY_TITLES])[:3]))
-    return sorted((a for a in out if a.seconds >= (MIN_CHAT if a.name.startswith("#") or a.name == "Meetings"
+    return sorted((a for a in out if a.seconds >= (MIN_CHAT if a.name in ("Slack", "Meetings", UNNAMED)
                                                    else MIN_ITEM)), key=lambda a: (-a.seconds, a.name))
+
+
+def ranked(also: list, limit: int) -> list:
+    """The biggest first, then the time that can't be named, so nothing hides it."""
+    named = sorted((a for a in also if a.name != UNNAMED), key=lambda a: (-a.seconds, a.name))
+    return named[:limit] + [a for a in also if a.name == UNNAMED]
 
 
 def _distinct(names: list) -> list:
@@ -502,7 +520,7 @@ class Plan:
                     out.append(f"- Also: {_md(', '.join(p.name for p in rest))}")
                 out.append("")
         if self.also:
-            out += ["**Also worked on**"] + [f"- {a.text()}" for a in self.also[:MAX_ALSO]] + [""]
+            out += ["**Also worked on**"] + [f"- {a.text()}" for a in self.also] + [""]
         out.append(f"**Time:** {self.time_line()}")
         return "\n".join(out)
 
@@ -514,7 +532,7 @@ class Plan:
 
     def time_line(self) -> str:
         spent = [(p.name, p.seconds) for p in _unique(self.done + self.progress)] + \
-                [(a.name, a.seconds) for a in self.also]
+                [(a.name, a.seconds) for a in self.also if a.name != UNNAMED]
         named = sum(s for _, s in spent)
         top = [x for x in sorted(spent, key=lambda x: -x[1]) if x[1] >= 300][:3]
         text = f"{format_duration(self.active_seconds)} active"
@@ -569,7 +587,8 @@ def sort_time(r: DayReport, coding: list, include_titles: bool = True) -> tuple:
         if not include_titles:
             if item.kind in ("site", "mail"):
                 continue
-            item = Item({"meeting": "Meetings"}.get(item.kind, item.where or "Tickets and reviews"), kind="page")
+            if item.kind != "unnamed":
+                item = Item({"meeting": "Meetings"}.get(item.kind, item.where or "Tickets and reviews"), kind="page")
         key = (item.kind, item.name.casefold(), item.where, item.host)
         items.setdefault(key, item).seconds += b - a
     return spent, items
@@ -594,7 +613,7 @@ def build_plan(r: DayReport, coding=None, include_titles: bool = True) -> Plan:
             plan.progress.append(Project(d.name, secs, plain=_unfinished(d)))
         if not (messages or plain or d.uncommitted) and secs >= MIN_ITEM:
             also.append(Also(d.name, secs))  # time only: nothing shows what changed
-    plan.also = sorted(also + group(list(items.values())), key=lambda a: (-a.seconds, a.name))[:MAX_ALSO]
+    plan.also = ranked(also + group(list(items.values())), MAX_ALSO)
     return plan
 
 

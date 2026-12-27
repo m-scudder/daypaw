@@ -107,12 +107,15 @@ def check_vault(settings: dict, home: Optional[Path] = None) -> Path:
 
 # -- Markdown ----------------------------------------------------------------
 
+MAX_TITLE = 200
 _MD_SPECIAL = re.compile(r"([\\`*_\[\]#<>|~=$^])")
 
 
 def md(text: str) -> str:
-    """Window titles as plain text: no accidental links, tags, tables or HTML."""
-    return _MD_SPECIAL.sub(r"\\\1", " ".join((text or "").split()))
+    """Window titles as plain text: no accidental links, tags, tables or HTML. A page
+    can use its whole text as its title, so very long ones are cut."""
+    text = " ".join((text or "").split())
+    return _MD_SPECIAL.sub(r"\\\1", text if len(text) <= MAX_TITLE else text[:MAX_TITLE - 1].rstrip() + "…")
 
 
 def _clock(ts, tz) -> str:

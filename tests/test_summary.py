@@ -65,7 +65,36 @@ class FactsTests(unittest.TestCase):
         out = text([(60, CHROME, "Films", "https://www.netflix.com/b"), (20, CHROME, "Clip - YouTube", "https://www.youtube.com/watch"),
                     (9, CHROME, "Senior Engineer - Careers", "https://jobs.acme.example/1"), (9, "WhatsApp", "Mum"),
                     (9, "Slack", "Ravi (DM) - Acme - Slack"), (9, CHROME, "x - Google Search", "https://www.google.com/search")])
-        self.assertEqual(out, "**Time:** 1h 56m active, with little work recorded")
+        self.assertEqual(out, "**Also worked on**\n- Slack (9m)\n\n**Time:** 1h 56m active, with little work recorded")
+
+    def test_a_window_belongs_to_the_project_its_file_is_in(self):
+        rows = [(30, "Code", "notes.txt — Untitled (Workspace)", "project:/x/ledger"),
+                (20, "Code", "form.py — Untitled (Workspace)"), (10, "Terminal", "refunds — -zsh — 80×24"),
+                (9, "Code", "index.ts — Untitled (Workspace)")]
+        shop = repo("shop", "feat: add refunds")
+        shop.commits[0].files = [("ui/refunds/form.py", 5, 1), ("ui/index.ts", 5, 1)]
+        out = text(rows, [shop, repo("ledger")])
+        self.assertIn("**shop** (30m)", out)    # by a file and a folder it changed that day
+        self.assertIn("- ledger (30m)", out)    # by the open file's project
+        self.assertIn("no project shown (9m)", out)  # every project has an index.ts
+
+    def test_a_file_name_two_projects_changed_proves_nothing(self):
+        one, two = repo("one", "add form"), repo("two", "add form")
+        for r in (one, two):
+            r.commits[0].files = [("form.py", 1, 0)]
+        self.assertIn("no project shown (20m)", text([(20, "Code", "form.py — Untitled (Workspace)")], [one, two]))
+
+    def test_editor_chats_are_named(self):
+        out = text([(40, "Visual Studio Code", "Fetch staging service secrets — Untitled (Workspace)"), (30, "Claude", "Claude"),
+                    (20, "Visual Studio Code", "Agents")])
+        self.assertIn("- Fetch staging service secrets (Visual Studio Code, 40m)\n", out)
+        self.assertIn("no project shown (50m)", out)
+
+    def test_slack_is_one_line_without_peoples_names(self):
+        out = text([(10, "Slack", "ops (Channel) - Acme - Slack"), (6, "Slack", "Ravi Kumar (DM) - Acme - Slack"),
+                    (4, "Slack", "Threads - Acme - Slack"), (3, "Slack", "alerts (Channel) - Acme - Slack")])
+        self.assertIn("- **Slack** (23m): #ops, #alerts\n", out)
+        self.assertNotIn("Ravi", out)
 
     def test_travel_plans_are_left_out_unless_they_are_the_project(self):
         rows = [(20, "Claude", "Goa trip plan"), (20, CHROME, "Goa itinerary - Google Docs", "https://docs.google.com/document/d/1/edit")]
@@ -83,6 +112,7 @@ class FactsTests(unittest.TestCase):
 
     def test_time_line_admits_what_is_unknown(self):
         out = text([(40, "Editor", "Budget"), (160, "Terminal", "zsh")])
+        self.assertIn("- Budget (Editor, 40m)\n- Coding or AI chats with no project shown (2h 40m)\n", out)
         self.assertIn("Largest known parts: Budget (40m). The rest had no clear project", out)
 
     def test_merges_imports_and_empty_messages(self):
@@ -101,7 +131,7 @@ class FactsTests(unittest.TestCase):
         out = build_plan(day((20, "Slack", "ops-india (Channel) - Acme"), (20, "Editor", "[[x]] <b>"))).render()
         self.assertIn(r"\#ops-india", out)
         self.assertIn(r"\[\[x\]\] \<b\>", out)
-        self.assertIn("- #ops-india (Slack, 20m)", for_terminal(out))
+        self.assertIn("- **Slack** (20m): #ops-india", for_terminal(out))
 
     def test_without_titles_only_kinds_of_work_are_named(self):
         out = text([(20, "Zoom", "Harbor Cafe review"), (20, CHROME, "Secret plan - Google Docs",

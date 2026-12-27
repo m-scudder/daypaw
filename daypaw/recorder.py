@@ -75,6 +75,7 @@ class Recorder:
         self._gaps_since: Optional[int] = None
         self._seen: dict = {}
         self._gaps: dict = {}
+        self._with_project = 0  # readings whose open file belongs to a known project
 
     def _report_once(self, key: str, message: str) -> None:
         if key not in self._reported:
@@ -152,6 +153,7 @@ class Recorder:
         if self._gaps_since is None:
             self._gaps_since = now
         self._seen[sample.app] = self._seen.get(sample.app, 0) + 1
+        self._with_project += sample.url.startswith("project:")
         if not sample.title:
             reasons = self._gaps.setdefault(sample.app, {})
             why = sample.title_gap or "unknown"
@@ -181,6 +183,7 @@ class Recorder:
             "problems": sorted(self._problems),
             "titles_seen": sum(self._seen.values()),
             "titles_missing": sum(sum(r.values()) for r in self._gaps.values()),
+            "projects_seen": self._with_project,
             "title_gaps_since": self._gaps_since,
             "title_gaps": self.title_gaps(),
         }

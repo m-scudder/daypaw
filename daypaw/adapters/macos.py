@@ -2,6 +2,8 @@
 
 - Front app: `path to frontmost application` via osascript (no permission needed).
 - Window title: System Events via osascript (needs Automation + Accessibility).
+- Project folder: the open file's path, which macOS keeps for a window (the icon in
+  its title bar). Only the project it belongs to is kept, never the file.
 - Idle seconds: CGEventSourceSecondsSinceLastEventType via ctypes (no permission).
 - Browser page address: a second osascript call, only while a known browser is
   in front (needs Automation permission for that browser, asked once). Private
@@ -14,6 +16,7 @@ import ctypes
 import os
 import subprocess
 from typing import Callable, Optional
+from urllib.parse import unquote, urlsplit  # parsing only; no network
 
 from ..models import Sample
 from ..privacy import PRIVATE_TITLE
@@ -25,8 +28,8 @@ CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
 K_CG_EVENT_SOURCE_STATE_HID = 1
 K_CG_ANY_INPUT_EVENT_TYPE = 0xFFFFFFFF
 
-# Prints four lines: app path, "<accessibility flag>|<why the title is empty>",
-# error number, window title. The title is tried three ways, because apps differ
+# Prints four lines: app path, "<accessibility flag>|<why the title is empty>|<open
+# file as file://>", error number, window title. The title is tried three ways, because apps differ
 # in which one they fill in: the focused window's AXTitle, the front window's
 # name, then the first window's name. Electron apps get asked to turn their
 # accessibility on (AXManualAccessibility) and are tried once more.
@@ -39,6 +42,7 @@ set axOK to "0"
 set why to ""
 set errCode to ""
 set winTitle to ""
+set doc to ""
 try
     tell application "System Events"
         if UI elements enabled then
@@ -47,6 +51,10 @@ try
             try
                 set t to value of attribute "AXTitle" of (value of attribute "AXFocusedWindow" of p)
                 if t is not missing value then set winTitle to t
+            end try
+            try
+                set t to value of attribute "AXDocument" of (value of attribute "AXFocusedWindow" of p)
+                if t is not missing value then set doc to t
             end try
             if winTitle is "" then
                 try
@@ -83,7 +91,7 @@ try
 on error errMsg number errNum
     set errCode to errNum as text
 end try
-return appPath & linefeed & axOK & "|" & why & linefeed & errCode & linefeed & winTitle
+return appPath & linefeed & axOK & "|" & why & "|" & doc & linefeed & errCode & linefeed & winTitle
 '''
 
 # Error numbers meaning "not allowed to send Apple events to System Events".
@@ -191,7 +199,7 @@ def parse_output(text: str) -> tuple[str, str, frozenset, str]:
     lines += [""] * (4 - len(lines))
     app_path, ax_ok, err, title = lines[0], lines[1], lines[2].strip(), "\n".join(lines[3:]).strip()
     ax_ok, _, why = ax_ok.partition("|")
-    why = why.strip()
+    why = why.partition("|")[0].strip()
     problems = set()
     if err in AUTOMATION_DENIED:
         problems.add(NO_AUTOMATION)
@@ -206,18 +214,31 @@ def parse_output(text: str) -> tuple[str, str, frozenset, str]:
     return app_name_from_path(app_path), title, frozenset(problems), why
 
 
+def parse_document(text: str) -> str:
+    """Path of the file or folder the front window shows, or ''."""
+    parts = (text.split("\n") + ["", ""])[1].split("|", 2)
+    url = parts[2].strip() if len(parts) == 3 else ""
+    if not url.startswith("file://"):
+        return ""
+    return unquote(urlsplit(url).path).rstrip("/")
+
+
 class MacAdapter:
     lock_apps = frozenset({"loginwindow", "ScreenSaverEngine"})
 
     def __init__(self, runner: Optional[Callable[[], str]] = None, idle_fn: Optional[Callable[[], float]] = None,
-                 browser_runner: Optional[Callable[[str], str]] = None):
+                 browser_runner: Optional[Callable[[str], str]] = None,
+                 project_of: Optional[Callable[[str], str]] = None):
         self._runner = runner or _run_osascript
         self._idle_fn = idle_fn or _load_idle_fn()
         self._browser_runner = browser_runner or _browser_runner
+        self._project_of = project_of or (lambda path: "")
 
     def sample(self, ts: int) -> Sample:
-        app, title, problems, why = parse_output(self._runner())
-        url = ""
+        output = self._runner()
+        app, title, problems, why = parse_output(output)
+        document = parse_document(output)
+        url = self._project_of(document) if document and app not in BROWSERS else ""
         if app in BROWSERS and not problems:
             url, private, denied, tab_title = parse_browser(self._browser_runner(app))
             if private:

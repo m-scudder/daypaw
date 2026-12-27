@@ -71,6 +71,7 @@ def cmd_run(args, paths: Paths) -> int:
     netguard.install(netguard.OFFLINE, ["/usr/bin/osascript"])
     from .adapters import UnsupportedPlatform, get_adapter
     from .config import ConfigWatcher
+    from .gitwork import ProjectFinder
     from .recorder import Recorder
     from .service import AlreadyRunning, SingleInstance
     from .store import Store
@@ -83,7 +84,7 @@ def cmd_run(args, paths: Paths) -> int:
         return 1
     try:
         try:
-            adapter = get_adapter()
+            adapter = get_adapter(ProjectFinder(paths.root / "repos.json"))
         except (UnsupportedPlatform, Exception) as e:
             log(f"Cannot start: {e}")
             _say(f"daypaw: {e}")
@@ -538,6 +539,8 @@ def cmd_status(args, paths: Paths) -> int:
             since = time.strftime("%H:%M", time.localtime(status.get("title_gaps_since") or 0))
             print(f"Titles:        {100 - round(100 * missing / seen)}% of active readings had a "
                   f"window title (since {since})")
+            print(f"Projects:      {status.get('projects_seen', 0)} of {seen} readings had an open file "
+                  "in a known project")
             why_text = {"no-window": "app had no window open", "no-title": "window has no title",
                         "unknown": "no title"}
             for g in status.get("title_gaps") or []:

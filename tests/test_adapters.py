@@ -1,10 +1,14 @@
 """Adapters with every OS call mocked: no osascript, no CoreGraphics, no win32."""
 
 import ctypes
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from daypaw.adapters.base import ELEVATED_WINDOW, NO_ACCESSIBILITY, NO_AUTOMATION, AdapterError
-from daypaw.adapters.macos import MacAdapter, app_name_from_path, parse_output
+from daypaw.adapters.macos import MacAdapter, app_name_from_path, parse_document, parse_output
+from daypaw.gitwork import ProjectFinder
 from daypaw.adapters.windows import WindowsAdapter, exe_display_name
 
 
@@ -113,6 +117,26 @@ class WindowsAdapterTests(unittest.TestCase):
     def test_exe_display_name(self):
         self.assertEqual(exe_display_name(r"C:\x\chrome.exe"), "chrome")
         self.assertEqual(exe_display_name(""), "unknown")
+
+
+class ProjectFolderTests(unittest.TestCase):
+    def test_only_the_project_folder_is_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            cache = Path(d) / "repos.json"
+            find = ProjectFinder(cache)
+            self.assertEqual(find("/me/code/shop/a.py"), "")  # no list yet
+            cache.write_text(json.dumps({"repos": ["/me/code", "/me/code/my shop"]}))
+            out = "/Applications/Code.app/\n1||file:///me/code/my%20shop/src/secret.py\n\nsecret.py — Untitled (Workspace)\n"
+            s = MacAdapter(runner=lambda: out, idle_fn=lambda: 0, project_of=find).sample(1)
+            self.assertEqual((s.url, s.title), ("project:/me/code/my shop", "secret.py — Untitled (Workspace)"))
+            self.assertEqual(find("/me/code/my shop"), "project:/me/code/my shop")
+            self.assertEqual(find("/me/code2/a.py"), "")
+            cache.write_text("{broken")
+            self.assertEqual(find("/me/code/x"), "project:/me/code")
+
+    def test_documents_that_are_not_files_are_ignored(self):
+        for second in ("1", "1|", "1||", "1||https://example.com/a", "1|no-window|"):
+            self.assertEqual(parse_document(f"/A.app/\n{second}\n\nt\n"), "")
 
 
 if __name__ == "__main__":
