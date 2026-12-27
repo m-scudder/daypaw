@@ -147,6 +147,30 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.run_sync()["2026-03-02"]["result"], LEFT_ALONE)
         self.assertEqual(self.notes.there[D1], ("v0", "written by hand"))
 
+    def test_empty_note_is_filled_in_but_an_emptied_one_is_left(self):
+        self.notes.there[D1] = ("v0", " \n")
+        self.write(D1, note())
+        self.assertEqual(self.run_sync()["2026-03-02"]["result"], SENT)
+        self.assertIn("Did synthetic work", self.notes.there[D1][1])
+        self.notes.there[D1] = ("emptied", "")
+        self.write(D1, note(body="Newer"))
+        self.assertEqual(self.run_sync()["2026-03-02"]["result"], LEFT_ALONE)
+        self.assertEqual(self.notes.there[D1], ("emptied", ""))
+
+    def test_empty_note_written_in_meanwhile_is_left(self):
+        self.notes.there[D1] = ("v0", "")
+        real = self.notes.read
+
+        def read(day):
+            seen = real(day)
+            if seen[1] == "":
+                self.notes.there[D1] = ("v9", "just typed")
+            return seen
+        self.write(D1, note())
+        with mock.patch.object(self.notes, "read", read):
+            self.assertEqual(self.run_sync()["2026-03-02"]["result"], LEFT_ALONE)
+        self.assertEqual(self.notes.there[D1], ("v9", "just typed"))
+
     def test_run_cut_off_after_sending_recovers(self):
         self.write(D1, note())
         self.run_sync()

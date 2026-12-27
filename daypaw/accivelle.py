@@ -6,7 +6,7 @@ process (`daypaw sync`), where netguard allows one host and nothing else.
 - Only finished notes (`daypaw_status: final`), and today's once you have run
   `daypaw summarize`, are sent, without "My notes".
 - Only `<folder>/YYYY-MM-DD.md` is ever read or written in Accivelle.
-- A note that was edited or deleted in Accivelle is left alone.
+- A note that was edited or deleted in Accivelle is left alone. An empty one is filled in.
 - The sign-in key lives in the macOS Keychain, never in a file or the log.
 """
 
@@ -438,7 +438,9 @@ def _send(notes: Notes, day: date, text: str, before: Optional[dict], tried: lis
         raise
     if _same(there, text):
         return SENT, version
-    if _hash(there.strip()) in tried:  # ours, from a run that was cut off
+    # Ours, from a run that was cut off; or an empty note that was there before DayPaw's
+    # (opening a date in Accivelle can make one). A note of ours that was emptied is an edit.
+    if _hash(there.strip()) in tried or (before is None and not there.strip()):
         return _send(notes, day, text, {"version": version}, [])
     return LEFT_ALONE, version
 
