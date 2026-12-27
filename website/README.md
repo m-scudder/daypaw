@@ -1,12 +1,13 @@
 # DayPaw website
 
-One-screen landing page for [DayPaw](https://daypaw.whomayank.com): drag through a day and watch the cat work, stretch, nap and write everything down. An email box collects early access requests.
+Homepage for [DayPaw](https://daypaw.whomayank.com): the cat takes notes on your visit, inside the tab only, and shows them as a page at the end. An email box collects early access requests.
 
 | Path | What it is |
 |---|---|
-| `public/index.html` | The page: markup, styles and the 3D desk |
-| `public/three.min.js` | three.js 0.158.0 |
-| `public/cat.webp` | Still picture for browsers without 3D |
+| `public/index.html` | The page: markup, styles and the visit notes |
+| `public/three.min.js` | three.js 0.158.0. Only the previous homepage used it |
+| `public/cat.js` | The cat that walks along the floor: its skeleton, gaits and moods |
+| `public/cat.webp` | The cat at its desk |
 | `public/og.jpg`, `public/icon.svg` | Link preview picture and tab icon |
 | `public/_headers` | Response headers. Search engines are blocked for now |
 | `src/worker.js` | Saves early access emails |
@@ -22,8 +23,6 @@ cd website
 npx wrangler d1 migrations apply daypaw-signups --local
 npx wrangler dev
 ```
-
-In `public/index.html`: `SEG` is the sample day, `SAY` the captions, `SKY` the colours of the sky by hour, and `mood()` decides what the cat does.
 
 ## Deploy
 
