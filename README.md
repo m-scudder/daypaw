@@ -25,7 +25,8 @@ curl -fsSL https://raw.githubusercontent.com/m-scudder/daypaw/main/install.sh | 
 The installer says when DayPaw is recording. It starts by itself at every login. The next
 day, open a new Terminal window and run `daypaw open` to see your day in the browser.
 
-- **Obsidian:** `daypaw vault "~/My Vault"` sends new notes to your own vault. You don't
+- **Obsidian:** `daypaw vault "~/My Vault"` sends new notes to your own vault. A vault in
+  iCloud Drive, Documents or Desktop needs one more permission; `daypaw setup` helps. You don't
   need Obsidian: `daypaw open` shows the same notes as pages.
 - **Better wording (optional):** with [Ollama](https://ollama.com) and a model
   installed, DayPaw rewords your commit messages on your Mac. It works without it.
@@ -54,8 +55,6 @@ daypaw week                  # recap of the week so far, or of last week on a Mo
 daypaw digest                # the day's facts as text, to read or paste anywhere
 daypaw export                # write daily and weekly notes (runs every 30 min)
 daypaw export --date yesterday   # rewrite one day's note
-daypaw connect               # copy finished days to Accivelle (approve once)
-daypaw sync / daypaw disconnect  # send now / stop and forget the sign-in
 daypaw cat on / off / now / demo  # a small desktop cat with four moods
 daypaw pause / daypaw resume # stop and restart recording
 daypaw status                # running? paused? permissions OK?
@@ -166,7 +165,9 @@ Every 30 minutes, and at login, DayPaw writes one note per day to
   the refusal. Those notes, including window titles and summaries, are then
   uploaded by that sync service, not by DayPaw.
 
-## Accivelle
+## Accivelle (optional)
+
+Only for people who keep notes in Accivelle. Until you connect, DayPaw never mentions or contacts it.
 
 `daypaw connect` opens Accivelle in the browser. Sign in, keep **Add and edit
 notes** ticked and click **Allow**. From then on, a background job copies every
@@ -184,6 +185,8 @@ once the week is over, or right away when you run `daypaw week`.
 - Adding an exclusion later doesn't change notes already sent.
 - The sign-in key is kept in the macOS Keychain. Accivelle has no write-only
   access, so the key could read other notes; DayPaw only asks for its own.
+- `daypaw sync` sends finished days right away. `daypaw uninstall` also ends the connection
+  on this Mac.
 - `daypaw disconnect` stops the job, deletes the key and cancels it in Accivelle.
   Notes already there stay.
 - The folder can be changed with `"accivelle": {"folder": "DayPaw"}` in
