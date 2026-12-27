@@ -12,143 +12,292 @@ import AppKit
 import IOKit.pwr_mgt
 
 let size = NSSize(width: 400, height: 130)
-let seat: CGFloat = 305          // where the cat sits, from the window's left edge
-let walk = 2.2, wake = 1.8       // seconds to walk in or out, and to stretch after a nap
+let seat: CGFloat = 280          // where the cat sits, from the window's left edge
+let walk = 2.4, wake = 1.8       // seconds to walk in, and to stretch after a nap
 
 enum Mood: Equatable {
     case logged, stretch, nap, worried(String)
     /// Seconds between arriving and leaving. A nap ends when you are back.
     var stay: Double? { switch self { case .logged: 5.8; case .stretch: 8; case .worried: 10; case .nap: nil } }
 }
-enum Face { case normal, closed, worried }
+// -- the cat ---------------------------------------------------------------------------------
+// The same cat as on the website, ported from website/public/cat.js: a small skeleton whose paws
+// stay where they land. Units are points. The ground is y = 0, up is negative, drawn facing right.
+// Change its looks in both files.
 
-func rgb(_ hex: Int) -> NSColor {
-    NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> CGColor {
+    CGColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: alpha)
 }
-let ink = rgb(0x4A2E1F), fur = rgb(0xF0A04B), shade = rgb(0xD07F2E), cream = rgb(0xFFF0DA), pink = rgb(0xEE8E86), tear = rgb(0x7EC4EE)
+let ink = rgb(0x2B160D), fur = rgb(0xEE8420), dark = rgb(0xC4600D), farFur = rgb(0xCD6C14), cream = rgb(0xFFF0DC)
+let tau = CGFloat.pi * 2
+func rad(_ d: CGFloat) -> CGFloat { d * .pi / 180 }
+func cl(_ v: CGFloat, _ a: CGFloat = 0, _ b: CGFloat = 1) -> CGFloat { max(a, min(b, v)) }
+func mix(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
+func ss(_ a: CGFloat, _ b: CGFloat, _ v: CGFloat) -> CGFloat { let v = cl((v - a) / (b - a)); return v * v * (3 - 2 * v) }
+func frac(_ v: CGFloat) -> CGFloat { v - floor(v) }
 
-func p(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: x, y: y) }
-func oval(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSBezierPath { NSBezierPath(ovalIn: NSRect(x: x - w / 2, y: y - h / 2, width: w, height: h)) }
-func paint(_ path: NSBezierPath, _ color: NSColor, line: CGFloat = 2) {
-    color.setFill(); path.fill()
-    if line > 0 { ink.setStroke(); path.lineWidth = line; path.lineJoinStyle = .round; path.stroke() }
-}
-func stroke(_ path: NSBezierPath, _ color: NSColor, _ width: CGFloat) {
-    path.lineCapStyle = .round; path.lineJoinStyle = .round; path.lineWidth = width; color.setStroke(); path.stroke()
-}
-/// A limb or tail: an outlined, rounded stroke.
-func limb(_ from: NSPoint, _ c1: NSPoint, _ c2: NSPoint, _ to: NSPoint, _ width: CGFloat, _ color: NSColor) {
-    let b = NSBezierPath(); b.move(to: from); b.curve(to: to, controlPoint1: c1, controlPoint2: c2)
-    stroke(b, ink, width + 4); stroke(b, color, width)
-}
-func curve(_ from: NSPoint, _ c1: NSPoint, _ c2: NSPoint, _ to: NSPoint, _ color: NSColor, _ width: CGFloat) {
-    let b = NSBezierPath(); b.move(to: from); b.curve(to: to, controlPoint1: c1, controlPoint2: c2); stroke(b, color, width)
-}
+/// Hip, shoulder, arch of the back, head and its tilt, four paws (near/far, hind/front), flat hind
+/// foot, tail angle and curl, ears back, eyes open, sleep.
+struct Pose {
+    var v: [CGFloat]
+    init(_ v: CGFloat...) { self.v = v }
+    var hx: CGFloat { v[0] }; var hy: CGFloat { v[1] }; var sx: CGFloat { v[2] }; var sy: CGFloat { v[3] }
+    var ar: CGFloat { v[4] }; var x: CGFloat { v[5] }; var y: CGFloat { v[6] }; var r: CGFloat { v[7] }
+    var nhx: CGFloat { v[8] }; var nhy: CGFloat { v[9] }; var fhx: CGFloat { v[10] }; var fhy: CGFloat { v[11] }
+    var nfx: CGFloat { v[12] }; var nfy: CGFloat { v[13] }; var ffx: CGFloat { v[14] }; var ffy: CGFloat { v[15] }
+    var lay: CGFloat { v[16] }; var ta: CGFloat { v[17] }; var tc: CGFloat { v[18] }; var e: CGFloat { v[19] }
+    var o: CGFloat { v[20] }; var z: CGFloat { v[21] }
 
-func head(_ x: CGFloat, _ y: CGFloat, _ face: Face, look: CGFloat = 0) {
-    let droop: CGFloat = face == .worried ? 1 : 0
-    for s: CGFloat in [-1, 1] {
-        let ear = NSBezierPath(); ear.move(to: p(x + s * 24, y + 8)); ear.line(to: p(x + s * (21 + 12 * droop), y + 33 - 9 * droop)); ear.line(to: p(x + s * 5, y + 19)); ear.close()
-        paint(ear, fur)
-        let inner = NSBezierPath(); inner.move(to: p(x + s * 19.5, y + 14)); inner.line(to: p(x + s * (18.5 + 8 * droop), y + 26 - 6 * droop)); inner.line(to: p(x + s * 10, y + 18)); inner.close()
-        paint(inner, pink, line: 0)
+    static let stand = Pose(-27, -45, 25, -44, 2, 47, -67, 2, -30, 0, -22, 0, 24, 0, 31, 0, 0, 212, 8, 0, 1, 0)
+    static let sit = Pose(-15, -18, 9, -42, 5, 21, -72, 0, 5, 0, 9, 0, 17, 0, 23, 0, 1, 168, -3, 0, 1, 0)
+    static let wave = Pose(-15, -18, 7, -43, 4, 18, -74, -6, 5, 0, 9, 0, 42, -56, 19, 0, 1, 172, 5, 0, 1, 0)
+    static let stretch = Pose(-24, -47, 17, -19, -5, 37, -32, -16, -28, 0, -21, 0, 47, 0, 54, 0, 0, 236, 8, 0.35, 0.08, 0)
+    static let worry = Pose(-23, -35, 20, -29, 5, 42, -36, 8, -24, 0, -17, 0, 23, 0, 30, 0, 0.25, 172, 2, 1, 1.25, 0)
+    static let sleep = Pose(-15, -15, 10, -14, 6, 25, -14, 16, 3, 0, 6, 0, 29, 0, 24, 0, 1, 22, 0, 0.15, 0, 1)
+}
+struct Foot { var x: CGFloat, y: CGFloat, k: CGFloat, up: CGFloat }
+enum Act { case wave, stretch, worry, sleep }
+
+extension CGMutablePath {
+    func disc(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) {
+        move(to: p(x + r, y)); addArc(center: p(x, y), radius: r, startAngle: 0, endAngle: tau, clockwise: false)
     }
-    paint(oval(x, y, 56, 44), fur)
-    for dx: CGFloat in [-6, 0, 6] { curve(p(x + dx, y + 19), p(x + dx, y + 17), p(x + dx, y + 14), p(x + dx * 0.8, y + (dx == 0 ? 10 : 12)), shade, 3) }
-    paint(oval(x + look, y - 9, 25, 16), cream, line: 0)
-    for s: CGFloat in [-1, 1] {
-        let ex = x + s * 12.5 + look, ey = y + 1
-        if face == .closed { curve(p(ex - 4, ey), p(ex - 2, ey - 3), p(ex + 2, ey - 3), p(ex + 4, ey), ink, 2.2) } else {
-            if face == .worried { curve(p(ex - s * 5, ey + 11), p(ex - s * 2, ey + 10), p(ex + s * 2, ey + 8), p(ex + s * 5, ey + 6), ink, 2) }
-            paint(oval(ex, ey, 7.5, 10), ink, line: 0); paint(oval(ex + 1.4, ey + 2.4, 2.6, 2.6), .white, line: 0)
+    func limb(_ a: CGPoint, _ r1: CGFloat, _ b: CGPoint, _ r2: CGFloat) {
+        let an = atan2(b.y - a.y, b.x - a.x), s = sin(an), k = cos(an)
+        disc(a.x, a.y, r1); disc(b.x, b.y, r2)
+        move(to: p(a.x + s * r1, a.y - k * r1)); addLine(to: p(b.x + s * r2, b.y - k * r2))
+        addLine(to: p(b.x - s * r2, b.y + k * r2)); addLine(to: p(a.x - s * r1, a.y + k * r1)); closeSubpath()
+    }
+    func oval(_ x: CGFloat, _ y: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ turn: CGFloat = 0, from: CGFloat = 0, to: CGFloat = tau) {
+        let m = CGAffineTransform(translationX: x, y: y).rotated(by: turn).scaledBy(x: rx, y: ry)
+        move(to: p(cos(from), sin(from)), transform: m)
+        addArc(center: .zero, radius: 1, startAngle: from, endAngle: to, clockwise: false, transform: m)
+    }
+}
+func oval(_ x: CGFloat, _ y: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ turn: CGFloat = 0) -> CGPath { let q = CGMutablePath(); q.oval(x, y, rx, ry, turn); return q }
+/// Lines and curves: each piece is a start, an optional control point and an end.
+func strokes(_ pieces: [CGPoint]...) -> CGPath {
+    let q = CGMutablePath()
+    for s in pieces { q.move(to: s[0]); if s.count == 3 { q.addQuadCurve(to: s[2], control: s[1]) } else { s.dropFirst().forEach { q.addLine(to: $0) } } }
+    return q
+}
+
+final class Puss {
+    let c: () -> CGContext = { NSGraphicsContext.current!.cgContext }
+    var cur = Pose.stand, x: CGFloat, target: CGFloat, act: Act?, look: CGFloat = 0
+    private(set) var moving = false
+    private var t: CGFloat = 0, v: CGFloat = 0, dir: CGFloat = -1, face: CGFloat = -1, ph: CGFloat = 0, gal: CGFloat = 0, mw: CGFloat = 0
+    private var still: CGFloat = 0, blink: CGFloat = 3, flick: CGFloat = 4
+
+    init(at x: CGFloat) { self.x = x; target = x }
+
+    /// A still picture of one pose, for Reduce Motion.
+    func hold(_ pose: Pose) { cur = pose; mw = 0; x = target }
+
+    func move(_ dt: CGFloat) {
+        t += dt
+        let d = target - x, far = abs(d)
+        moving = far > (moving ? 1.5 : 22)
+        let up = ss(-26, -40, cur.hy)  // it has to get up before it can go
+        let want: CGFloat = moving ? (d < 0 ? -1 : 1) * cl(far * 2.4, 46, 115) * up : 0, acc = 1500 * dt
+        v += cl(want - v, -acc * 1.6, acc)
+        if moving || abs(v) > 1 { x += v * dt; if !moving { v *= 0.7 } }
+        if moving { dir = d < 0 ? -1 : 1 }
+        let sp = abs(v)
+        func e(_ k: CGFloat) -> CGFloat { 1 - exp(-dt * k) }
+        face += (dir - face) * e(14); gal += (ss(190, 430, sp) - gal) * e(7); mw += ((moving && sp > 8 ? 1 : 0) - mw) * e(moving ? 10 : 8)
+        ph = frac(ph + sp * dt / mix(50, 156, gal))
+        still = moving ? 0 : still + dt
+        let to: Pose
+        if moving || target != x && far > 22 { to = .stand } else {
+            switch act { case .wave: to = .wave; case .stretch: to = .stretch; case .worry: to = .worry; case .sleep: to = .sleep; case nil: to = still > 0.3 ? .sit : .stand }
         }
-        for d: CGFloat in [0, 5] { curve(p(x + s * 17 + look, y - 7 - d * 0.6), p(x + s * 24, y - 6 - d), p(x + s * 29, y - 5 - d), p(x + s * 34, y - 4 - d * 1.5), ink, 1.2) }
-        if face == .worried { curve(p(x + look, y - 11), p(x + look + s * 2, y - 11), p(x + look + s * 4, y - 12), p(x + look + s * 5, y - 14.5), ink, 1.6) }
-        else { curve(p(x + look, y - 9), p(x + look + s, y - 13), p(x + look + s * 5, y - 13), p(x + look + s * 6, y - 10), ink, 1.6) }
+        let ke = e(moving ? 11 : act == .sleep ? 3.4 : 6)
+        for i in cur.v.indices { cur.v[i] += (to.v[i] - cur.v[i]) * ke }
+        blink -= dt; if blink < -0.16 { blink = .random(in: 2...6) }
+        flick -= dt; if flick < -0.28 { flick = .random(in: 2.5...7.5) }
     }
-    let nose = NSBezierPath(); nose.move(to: p(x + look - 3.5, y - 5)); nose.line(to: p(x + look + 3.5, y - 5)); nose.line(to: p(x + look, y - 9)); nose.close()
-    stroke(nose, pink, 1.5); paint(nose, pink, line: 0)
+
+    private func fill(_ q: CGPath, _ color: CGColor) { let c = c(); c.addPath(q); c.setFillColor(color); c.fillPath() }
+    private func line(_ q: CGPath, _ color: CGColor, _ width: CGFloat, round: Bool = false) {
+        let c = c(); c.addPath(q); c.setStrokeColor(color); c.setLineWidth(width); c.setLineCap(round ? .round : .butt); c.strokePath()
+    }
+    private func within(_ q: CGPath? = nil, _ draw: () -> Void) { let c = c(); c.saveGState(); if let q { c.addPath(q); c.clip() }; draw(); c.restoreGState() }
+
+    private func joint(_ a: CGPoint, _ b: CGPoint, _ l1: CGFloat, _ l2: CGFloat, _ bend: CGFloat) -> CGPoint {
+        let dx = b.x - a.x, dy = b.y - a.y, d = cl(hypot(dx, dy), abs(l1 - l2) + 0.5, l1 + l2 - 0.3)
+        let an = atan2(dy, dx) + bend * acos(cl((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1))
+        return p(a.x + cos(an) * l1, min(-6.5, a.y + sin(an) * l1))
+    }
+    private func paw(_ x: CGFloat, _ y: CGFloat, _ tilt: CGFloat, _ far: Bool) {
+        within {
+            c().translateBy(x: x, y: y); c().rotate(by: tilt)
+            fill(oval(1.5, -3.1, 6.6, 3.5), far ? rgb(0xE6CFAE) : cream)
+            if !far { line(strokes([p(4.2, -4.4), p(4.8, -1.6)], [p(6.3, -4), p(6.7, -1.8)]), rgb(0x2B160D, 0.33), 0.8) }
+        }
+    }
+    /// Where a paw is during a stride: planted while it carries weight, lifted while it swings.
+    private func step(_ off: CGFloat, _ home: CGFloat, _ stride: CGFloat, _ duty: CGFloat, _ lift: CGFloat) -> Foot {
+        let q = frac(ph - off), a = stride * duty / 2
+        if q < duty { let k = q / duty; return Foot(x: home + mix(a, -a, k), y: 0, k: 1 - 2 * k, up: 0) }
+        let s = (q - duty) / (1 - duty), e = s * s * (3 - 2 * s)
+        return Foot(x: home + mix(-a, a, e), y: -lift * sin(.pi * pow(s, 0.8)), k: -1 + 2 * e, up: sin(.pi * s))
+    }
+    private func hind(_ hip: CGPoint, _ f: Foot, _ lay: CGFloat, _ far: Bool) {
+        let a = rad(mix(mix(24, 24 + f.k * 24, mw) + f.up * 34, 84, lay)), hock = p(f.x - sin(a) * 16, f.y - cos(a) * 16 - 2)
+        let knee = joint(hip, hock, 23, 24, -1), q = CGMutablePath()
+        q.limb(hip, mix(12.5, 14.5, lay), knee, 8); q.limb(knee, 7.6, hock, 4); q.limb(hock, 4, p(f.x - 1, f.y - 3.4), 3.5)
+        fill(q, far ? farFur : fur); paw(f.x, f.y, f.up * 0.9, far)
+        if !far { within(q) { for k: CGFloat in [0.45, 0.85] {
+            let m = p(mix(hip.x, knee.x, k), mix(hip.y, knee.y, k))
+            line(strokes([p(m.x - 15, m.y - 1), p(m.x - 9, m.y + 3), p(m.x - 3, m.y + 1)]), dark, 3, round: true)
+        } } }
+    }
+    private func fore(_ sh: CGPoint, _ f: Foot, _ far: Bool, _ wag: CGFloat) {
+        let b = rad(mix(12 + f.k * 10 * mw, -46, f.up)), wrist = p(f.x - sin(b) * 9, f.y - cos(b) * 9 - 1)
+        let el = joint(sh, wrist, 21, 21, 1), q = CGMutablePath()
+        q.limb(sh, 9.5, el, 6.2); q.limb(el, 6, wrist, 4.1); q.limb(wrist, 4.1, p(f.x, f.y - 3.4), 3.6)
+        fill(q, far ? farFur : fur); paw(f.x, f.y, f.up * 0.8 + wag, far)
+        if !far { within(q) { for k: CGFloat in [0.3, 0.62] {
+            let m = p(mix(el.x, wrist.x, k), mix(el.y, wrist.y, k))
+            line(strokes([p(m.x - 8, m.y), p(m.x - 0.5, m.y + 1)]), dark, 2.4)
+        } } }
+    }
+    private func tail(_ base: CGPoint, front: Bool) {
+        let n = 15, l: CGFloat = 4.5, amp = mix(5, 3, gal) * (1 - cur.z)
+        var pts = [base], a = cur.ta - 24 * gal * mw
+        for i in 0..<n {
+            let w = CGFloat(i) / CGFloat(n)
+            var wave = sin(t * mix(1.7, 7, mw) - CGFloat(i) * 0.42) * amp * w * 2.2
+            if i > 10 { wave += sin(t * 5.3) * 6 * (1 - mw) * (1 - cur.z) * ss(0.4, 0.8, sin(t * 0.7)) }
+            a += cur.tc * mix(1, w * 2, 0.5) * (1 - 0.55 * gal * mw)
+            let q = pts[i], an = rad(a + wave * 3)
+            var next = p(q.x + cos(an) * l, q.y + sin(an) * l)
+            if next.y > -3.2 { next = p(q.x + (cos(an) < 0 ? -l : l), -3.2) }
+            pts.append(next)
+        }
+        let puff = 1 + 0.7 * ss(0.6, 1, cur.e), q = CGMutablePath(), rings = CGMutablePath()
+        func r(_ i: Int) -> CGFloat { mix(4.7, 3.5, CGFloat(i) / CGFloat(n)) * puff }
+        for i in 0..<n { q.limb(pts[i], r(i), pts[i + 1], r(i + 1)) }
+        fill(q, front ? fur : rgb(0xE27A1A))
+        rings.limb(pts[n - 2], 3.75 * puff, pts[n], 3.45 * puff)
+        for i in [4, 7, 10] { rings.limb(pts[i], r(i), p(mix(pts[i].x, pts[i + 1].x, 0.45), mix(pts[i].y, pts[i + 1].y, 0.45)), r(i)) }
+        fill(rings, dark)
+    }
+    private func ear(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ far: Bool) {
+        let twitch = flick < 0 ? sin(-flick * 34) * 0.22 : 0
+        within {
+            c().translateBy(x: x, y: y); c().rotate(by: r - cur.e * (far ? 0.75 : 0.95) + (far ? 0 : twitch))
+            let q = CGMutablePath(); q.move(to: p(-6.6, 3)); q.addQuadCurve(to: p(0.6, -13.4), control: p(-5.2, -8)); q.addQuadCurve(to: p(6.4, 3), control: p(5.6, -7)); q.closeSubpath()
+            fill(q, far ? farFur : fur)
+            if !far {
+                let i = CGMutablePath(); i.move(to: p(-2.8, 1.5)); i.addQuadCurve(to: p(1, -9.4), control: p(-1.8, -6)); i.addQuadCurve(to: p(4, 1.5), control: p(3.6, -5)); i.closeSubpath()
+                fill(i, rgb(0xF0A58B))
+            }
+        }
+    }
+    private func eye(_ ex: CGFloat, _ ey: CGFloat, _ rx: CGFloat) {
+        let o = cur.o * (blink < 0 ? min(1, abs(blink + 0.08) / 0.08) : 1)
+        if o < 0.22 { return line(strokes([p(ex - rx, ey), p(ex, ey + 2.6), p(ex + rx, ey - 0.3)]), ink, 1.5) }
+        let ry = 3.7 * min(1.15, o), shape = oval(ex, ey, rx, ry, 0.12)
+        fill(shape, rgb(0xCFDC72))
+        within(shape) {
+            fill(oval(ex + look * rx * 0.3 + 0.3, ey, mix(0.42, 0.8, ss(1, 1.25, cur.o)) * rx, ry * 0.92), ink)
+            fill(oval(ex + 1, ey - 1.3, 0.85, 0.85), rgb(0xFFFFFF))
+        }
+        let lid = CGMutablePath(); lid.oval(ex, ey, rx, ry, 0.12, from: .pi * 1.02, to: .pi * 1.98); line(lid, ink, 1.15)
+    }
+    private func head(_ hx: CGFloat, _ hy: CGFloat, _ tilt: CGFloat) {
+        within {
+            c().translateBy(x: hx, y: hy); c().rotate(by: tilt)
+            ear(6.4, -9.2, 0.34, true)
+            let q = CGMutablePath(); q.oval(0, 0, 14.2, 12.6); q.oval(8.6, 3.4, 8.8, 7.4, 0.1)
+            fill(q, fur); ear(-4.6, -9.4, -0.22, false)
+            within(q) {
+                fill(oval(12.4, 6.6, 7.6, 5.7, 0.12), cream)
+                line(strokes([p(-1.5, -13), p(0.3, -7.2)], [p(3, -13), p(3.8, -8)], [p(7.2, -12), p(7, -8.4)],
+                             [p(-14, -0.5), p(-9, 1.4), p(-5.4, 0.6)], [p(-13, 5.4), p(-8, 6.6), p(-4.4, 4.8)]), dark, 2.3, round: true)
+            }
+            eye(12.2, -2.6, 2); eye(5.2, -2.2, 3.5)
+            let nose = CGMutablePath(); nose.move(to: p(14.2, 1.5)); nose.addLine(to: p(18, 1.3)); nose.addQuadCurve(to: p(16.3, 4.1), control: p(17.6, 3.8)); nose.closeSubpath()
+            fill(nose, rgb(0xD9685C))
+            let mouth = CGMutablePath(); mouth.move(to: p(16.3, 4.1)); mouth.addLine(to: p(16, 5.7)); mouth.addQuadCurve(to: p(10.8, 6.7), control: p(13.6, 8.3))
+            line(mouth, ink, 1)
+            if act == .stretch, cur.o < 0.4 { fill(oval(14.4, 8, 2.8, 3.4, 0.2), rgb(0x7A2A2A)); fill(oval(14, 9.6, 1.9, 1.5, 0.2), rgb(0xE97F86)) }  // a yawn
+            for k: CGFloat in [-1, 0.6, 2.2] { line(strokes([p(11, 5 + k), p(4, 5.4 + k * 2), p(-4, 5 + k * 3.8 + cur.e * 3)]), rgb(0x2B160D, 0.55), 0.7) }
+            for k: CGFloat in [-1, 1] { line(strokes([p(17, 5.4 + k), p(24, 4.8 + k * 3)]), rgb(0x2B160D, 0.55), 0.7) }
+        }
+    }
+
+    /// Draws at the current origin, in a space where y grows downwards.
+    func draw() {
+        let c = c()
+        let sq = abs(face) < 0.16 ? 0.16 * (face < 0 ? -1 : 1) : face, stride = mix(50, 156, gal), duty = mix(0.64, 0.36, gal)
+        let g = cos(tau * ph) * gal * mw, lift = mix(7, 15, gal), breath = sin(t * mix(2.4, 1.5, cur.z))
+        c.saveGState()
+        fill(oval(0, 1, mix(44, 36, cur.lay), 3.6), rgb(0x2B160D, 0.18)); c.scaleBy(x: sq, y: 1)
+        // In a gallop the back folds as the hind paws reach forward and opens as they push off.
+        let bob = mw * mix(sin(tau * 2 * ph) * 1.1, -sin(tau * (ph - 0.08)) * 4.5 - 2, gal), rock = sin(tau * (ph + 0.1)) * 5 * gal * mw
+        let hip = p(cur.hx + g * 7, cur.hy + bob + rock), sh = p(cur.sx - g * 6 + 3 * gal, cur.sy + bob - rock - breath * 0.35), ar = cur.ar + g * 10
+        func foot(_ off: CGFloat, _ hx: CGFloat, _ px: CGFloat, _ py: CGFloat) -> Foot {
+            let q = step(off, hx, stride, duty, lift)
+            return Foot(x: mix(px, q.x, mw), y: min(0, mix(py, q.y, mw)), k: q.k, up: q.up * mw)
+        }
+        let nh = foot(0, -27, cur.nhx, cur.nhy), fh = foot(mix(0.5, 0.12, gal), -25, cur.fhx, cur.fhy)
+        var nf = foot(mix(0.25, 0.46, gal), 25, cur.nfx, cur.nfy), wag: CGFloat = 0
+        let ff = foot(mix(0.75, 0.6, gal), 27, cur.ffx, cur.ffy)
+        if act == .wave, !moving { nf.x += sin(t * 9) * 4 * (1 - mw); wag = -1.2 }
+        let hd = p(cur.x + 4 * gal * mw, cur.y + 7 * gal * mw + bob * 0.35 + breath * 0.4)
+        // Spine: circles from rump to neck make one smooth body.
+        func at(_ k: CGFloat) -> CGPoint { p(mix(hip.x, sh.x, k), mix(hip.y, sh.y, k) - sin(.pi * k) * ar) }
+        func girth(_ k: CGFloat) -> CGFloat {
+            let r = k < 0.4 ? mix(14.6, 13.2, ss(0, 0.4, k)) : k < 0.8 ? mix(13.2, 15.8, ss(0.4, 0.8, k)) : mix(15.8, 13.6, ss(0.8, 1, k))
+            return r + breath * 0.35 * sin(.pi * k) + cur.z * 1.4
+        }
+        let body = CGMutablePath()
+        for i in 0...26 { let k = CGFloat(i) / 26, q = at(k); body.disc(q.x, q.y, girth(k)) }
+        for i in 0...12 { let k = CGFloat(i) / 12; body.disc(mix(sh.x, hd.x - 3, k), mix(sh.y - 2, hd.y + 3, k), mix(13.2, 10, k)) }
+        if cur.z < 0.5 { tail(p(hip.x - 10, hip.y - 6 + cur.lay * 11), front: false) }
+        hind(p(hip.x + 3, hip.y + 1), fh, cur.lay, true); fore(p(sh.x + 3, sh.y + 4), ff, true, 0)
+        within(body) {
+            let gr = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [rgb(0xF6993A), fur, rgb(0xDD7415)] as CFArray, locations: [0, 0.45, 1])!
+            c.drawLinearGradient(gr, start: p(0, min(hip.y, sh.y) - 17), end: p(0, max(hip.y, sh.y) + 15), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            fill(oval(sh.x + mix(10, 13, cur.lay), sh.y + 6, 6.5, 13, mix(-0.5, 0.1, cur.lay)), rgb(0xFFE3C2))
+            for i in 0..<7 {
+                let k = 0.04 + CGFloat(i) * 0.145, q = at(k), z = at(k + 0.02), r = girth(k), odd = i % 2 == 1
+                within {
+                    c.translateBy(x: q.x, y: q.y); c.rotate(by: atan2(z.y - q.y, z.x - q.x))
+                    line(strokes([p(1, -r - 2), p(-3.6, -r * 0.35), p(odd ? -1 : -2, r * (odd ? 0.02 : 0.3))]), dark, 3.1, round: true)
+                }
+            }
+        }
+        hind(hip, nh, cur.lay, false); fore(p(sh.x - 1, sh.y + 4), nf, false, wag)
+        head(hd.x, hd.y, rad(cur.r + 6 * gal * mw))
+        if cur.z >= 0.5 { tail(p(hip.x - 9, -7), front: true) }
+        c.restoreGState()
+    }
 }
 
-/// Facing left; the caller mirrors it to walk right.
-func walking(_ t: Double) {
-    let step = t * 9, bob = CGFloat(abs(sin(step))) * 2.5
-    let sway = CGFloat(sin(t * 5)) * 6
-    limb(p(34, 36 + bob), p(52, 34 + bob), p(56, 56), p(48 + sway, 74), 8, fur)
-    func leg(_ x: CGFloat, _ phase: Double, _ color: NSColor) {
-        let swing = CGFloat(sin(step + phase)) * 8, lift = max(0, CGFloat(cos(step + phase))) * 5
-        limb(p(x, 28 + bob), p(x, 18), p(x - swing * 0.6, 12 + lift), p(x - swing, 6 + lift), 9, color)
-    }
-    leg(-16, .pi, shade); leg(30, 0, shade)
-    paint(NSBezierPath(roundedRect: NSRect(x: -36, y: 21 + bob, width: 78, height: 35), xRadius: 17, yRadius: 17), fur)
-    for x: CGFloat in [2, 13, 24] { curve(p(x, 54 + bob), p(x + 1, 50 + bob), p(x + 1, 47 + bob), p(x, 43 + bob), shade, 4) }
-    leg(-25, 0, fur); leg(21, .pi, fur)
-    head(-38, 57 + bob, .normal, look: -5)
-}
-
-func sitting(_ t: Double, waves: Bool = false, worried: Bool = false) {
-    let sway = CGFloat(sin(t * 2.6)) * 7, breath = CGFloat(sin(t * 2.2)) * 0.8
-    limb(p(18, 9), p(40, 2), p(52, 14), p(44 + sway, 36), 8, fur)
-    let body = NSBezierPath(); body.move(to: p(-27, 4)); body.curve(to: p(-15, 50 + breath), controlPoint1: p(-32, 22), controlPoint2: p(-22, 40))
-    body.line(to: p(15, 50 + breath)); body.curve(to: p(27, 4), controlPoint1: p(22, 40), controlPoint2: p(32, 22)); body.close()
-    paint(body, fur); paint(oval(0, 25, 25, 34), cream, line: 0)
-    for s: CGFloat in [-1, 1] { for y: CGFloat in [18, 26] { curve(p(s * 26, y), p(s * 23, y), p(s * 21, y - 1), p(s * 19, y - 2), shade, 3.5) } }
-    paint(oval(11, 5, 19, 11), cream)
-    let waving = waves && t > 0.7 && t < 3.1
-    if waving { limb(p(-17, 36), p(-28, 34), p(-37, 42), p(-37 + CGFloat(sin(t * 11)) * 4, 57), 9, fur) } else { paint(oval(-11, 5, 19, 11), cream) }
-    let glance = worried ? CGFloat(sin(t * 1.8)) * 3 : 0
-    head(0, 65 + breath, t.truncatingRemainder(dividingBy: 2.7) > 2.52 ? .closed : worried ? .worried : .normal, look: glance)
-    if worried {
-        let y = 80 - CGFloat((t * 0.6).truncatingRemainder(dividingBy: 1)) * 12
-        let drop = NSBezierPath(); drop.move(to: p(31, y + 9)); drop.curve(to: p(31, y - 4), controlPoint1: p(37, y + 1), controlPoint2: p(36, y - 4))
-        drop.curve(to: p(31, y + 9), controlPoint1: p(26, y - 4), controlPoint2: p(25, y + 1)); paint(drop, tear, line: 1.5)
-    }
-}
-
-/// A long, low stretch: front paws forward, rump up. `reach` goes from 0 to 1.
-func stretching(_ t: Double, _ reach: CGFloat) {
-    let sway = CGFloat(sin(t * 3)) * 5, low = 18 * reach
-    limb(p(34, 42), p(50, 48), p(52, 64), p(44 + sway, 80), 8, fur)
-    limb(p(22, 34), p(24, 24), p(20, 14), p(22, 6), 9, shade)
-    limb(p(-20, 34 - low), p(-30, 24 - low * 0.8), p(-38 - 8 * reach, 8), p(-34 - 34 * reach, 6), 9, shade)
-    limb(p(26, 42), p(10, 42), p(-8, 40 - low), p(-20, 39 - low), 31, fur)
-    for (x, y) in [(CGFloat(4), 55 - low * 0.4), (CGFloat(14), 57 - low * 0.15), (CGFloat(24), CGFloat(58))] { curve(p(x, y), p(x + 1, y - 4), p(x + 1, y - 7), p(x, y - 10), shade, 4) }
-    limb(p(32, 36), p(36, 26), p(30, 14), p(33, 6), 10, fur)
-    limb(p(-16, 32 - low), p(-28, 22 - low * 0.7), p(-40 - 10 * reach, 6), p(-42 - 34 * reach, 6), 9, fur)
-    head(-36, 57 - 21 * reach, reach > 0.4 ? .closed : .normal, look: -5)
-}
-
-func napping(_ t: Double) {
-    let breath = CGFloat(sin(t * 1.5)) * 1.3
-    paint(oval(4, 23 + breath / 2, 88, 42 + breath), fur)
-    for x: CGFloat in [6, 18, 30] { curve(p(x, 42 + breath), p(x + 2, 38), p(x + 2, 35), p(x + 1, 31), shade, 4) }
-    head(-24, 25 + breath * 0.4, .closed)
-    limb(p(44, 18), p(46, 2), p(14, 3), p(-6, 7), 8, fur)
-    for i in 0..<3 {
-        let k = CGFloat((t * 0.28 + Double(i) / 3).truncatingRemainder(dividingBy: 1)), w = 5 + 4 * k, a = sin(k * .pi)
-        let x = -50 - 14 * k + sin(k * 7) * 4, y = 50 + 42 * k
-        let z = NSBezierPath(); z.move(to: p(x, y + w)); z.line(to: p(x + w, y + w)); z.line(to: p(x, y)); z.line(to: p(x + w, y))
-        stroke(z, NSColor.white.withAlphaComponent(a), 5); stroke(z, ink.withAlphaComponent(a), 2.2)
-    }
-}
+// -- one visit -------------------------------------------------------------------------------
 
 /// The tail points at the cat; the bubble grows to the left. A second line is smaller.
 func bubble(_ words: String, _ alpha: Double, paw: Bool) {
     guard let c = NSGraphicsContext.current?.cgContext, alpha > 0 else { return }
     let lines = words.split(separator: "\n").enumerated().map { i, l in
-        NSAttributedString(string: String(l), attributes: [.font: i == 0 ? NSFont.systemFont(ofSize: 15, weight: .semibold) : NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: ink])
+        NSAttributedString(string: String(l), attributes: [.font: i == 0 ? NSFont.systemFont(ofSize: 15, weight: .semibold) : NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: NSColor(cgColor: ink)!])
     }
     let left: CGFloat = paw ? 35 : 14, height: CGFloat = lines.count > 1 ? 44 : 34, width = left + ceil(lines.map { $0.size().width }.max() ?? 0) + 14
     c.saveGState(); c.setAlpha(CGFloat(alpha)); c.beginTransparencyLayer(auxiliaryInfo: nil)
     let box = NSRect(x: seat - 59 - width, y: 74 + 4 * alpha, width: width, height: height), y = box.minY
     let shape = NSBezierPath(roundedRect: box, xRadius: 15, yRadius: 15)
     let tip = NSBezierPath(); tip.move(to: p(box.maxX - 5, y + 20)); tip.line(to: p(box.maxX + 10, y + 7)); tip.line(to: p(box.maxX - 9, y + 7)); tip.close()
-    for b in [shape, tip] { b.lineWidth = 4; b.lineJoinStyle = .round; ink.setStroke(); b.stroke() }
+    for b in [shape, tip] { b.lineWidth = 4; b.lineJoinStyle = .round; NSColor(cgColor: ink)!.setStroke(); b.stroke() }
     for b in [shape, tip] { NSColor.white.setFill(); b.fill() }
     if paw {
         let px = box.minX + 20, py = y + 14
-        paint(oval(px, py, 11, 9), shade, line: 0)
-        for (dx, dy) in [(-7.0, 5.0), (-2.6, 9.0), (2.6, 9.0), (7.0, 5.0)] { paint(oval(px + dx, py + dy, 4, 5), shade, line: 0) }
+        NSColor(cgColor: dark)!.setFill(); NSBezierPath(ovalIn: NSRect(x: px - 5.5, y: py - 4.5, width: 11, height: 9)).fill()
+        for (dx, dy) in [(-7.0, 5.0), (-2.6, 9.0), (2.6, 9.0), (7.0, 5.0)] { NSBezierPath(ovalIn: NSRect(x: px + dx - 2, y: py + dy - 2.5, width: 4, height: 5)).fill() }
     }
     if lines.count > 1 { lines[0].draw(at: p(box.minX + left, y + 20)); lines[1].draw(at: p(box.minX + left, y + 6)) } else { lines[0].draw(at: p(box.minX + left, y + 8)) }
     c.endTransparencyLayer(); c.restoreGState()
@@ -156,45 +305,85 @@ func bubble(_ words: String, _ alpha: Double, paw: Bool) {
 
 func ramp(_ t: Double, _ from: Double, _ to: Double) -> Double { let x = min(1, max(0, (t - from) / (to - from))); return x * x * (3 - 2 * x) }
 
-/// One frame: `t` seconds into a visit that starts leaving at `leave` (nil while napping).
-/// With Reduce Motion on, the cat fades in and out in a still pose.
-func scene(_ mood: Mood, _ t: Double, leave: Double?, still: Bool) {
-    guard let c = NSGraphicsContext.current?.cgContext else { return }
-    let away = size.width + 65, rise = mood == .nap ? wake : 0, out = leave.map { t - $0 - rise } ?? -1
-    c.saveGState()
-    if still {
-        c.setAlpha(CGFloat(min(ramp(t, 0, 0.6), 1 - ramp(out, 0, 0.6)))); c.beginTransparencyLayer(auxiliaryInfo: nil)
-        c.translateBy(x: seat, y: 4)
-        switch mood { case .nap: napping(1); case .stretch: stretching(0, 1); case .worried: sitting(0, worried: true); case .logged: sitting(0) }
-        c.endTransparencyLayer()
-    } else if t < walk {
-        c.translateBy(x: away + (seat - away) * CGFloat(t / walk), y: 4); walking(t)
-    } else if out >= 0 {
-        c.translateBy(x: seat + (away - seat) * CGFloat(out / walk), y: 4); c.scaleBy(x: -1, y: 1); walking(t)
-    } else {
-        let a = t - walk
-        c.translateBy(x: seat, y: 4)
-        switch mood {
-        case .logged: sitting(a, waves: true)
-        case .worried: sitting(a, worried: true)
-        case .stretch: stretching(a, CGFloat(min(ramp(a, 0.2, 1.2), 1 - ramp(a, 7.3, 8))))
-        case .nap: if let leave, t > leave { stretching(a, CGFloat(sin(min(1, (t - leave) / wake) * .pi))) } else { napping(a) }
-        }
-    }
-    c.restoreGState()
-    guard let leave else { return }
-    let from = walk + (mood == .stretch ? 1.1 : 0.5), shown = min(ramp(t, from, from + 0.3), 1 - ramp(t, leave - 0.7, leave - 0.3))
-    switch mood {
-    case .logged: bubble("Logged", shown, paw: true)
-    case .stretch: bubble("Time to stretch!", shown, paw: true)
-    case .worried(let what): bubble(what + "\nRun: daypaw status", shown, paw: false)
-    case .nap: break
+/// The Z's that float up from a sleeping cat.
+func snores(_ t: Double, _ alpha: CGFloat) {
+    for i in 0..<3 {
+        let k = CGFloat((t * 0.28 + Double(i) / 3).truncatingRemainder(dividingBy: 1)), w = 5 + 4 * k, a = sin(k * .pi) * alpha
+        let x = seat - 52 - 14 * k + sin(k * 7) * 4, y = 34 + 42 * k
+        let z = NSBezierPath(); z.move(to: p(x, y + w)); z.line(to: p(x + w, y + w)); z.line(to: p(x, y)); z.line(to: p(x + w, y))
+        z.lineCapStyle = .round; z.lineJoinStyle = .round
+        z.lineWidth = 5; NSColor.white.withAlphaComponent(a).setStroke(); z.stroke()
+        z.lineWidth = 2.2; NSColor(cgColor: ink)!.withAlphaComponent(a).setStroke(); z.stroke()
     }
 }
 
+/// The cat walks in from the right, does its thing, and walks out again after `leave` (nil while napping).
+/// With Reduce Motion on, it fades in and out in a still pose.
 final class CatView: NSView {
-    var mood = Mood.logged, t = 0.0, leave: Double?, still = false
-    override func draw(_ dirty: NSRect) { scene(mood, t, leave: leave, still: still) }
+    let mood: Mood, still: Bool, away = size.width + 100
+    var leave: Double?
+    private(set) var t = 0.0, arrived: Double?
+    private let puss: Puss
+
+    init(_ mood: Mood, still: Bool) {
+        self.mood = mood; self.still = still; leave = mood.stay.map { walk + $0 }
+        puss = Puss(at: still ? seat : away)
+        super.init(frame: NSRect(origin: .zero, size: size))
+        if still {
+            arrived = 0
+            switch mood { case .logged: puss.hold(.sit); case .stretch: puss.hold(.stretch); case .worried: puss.hold(.worry); case .nap: puss.hold(.sleep) }
+        }
+    }
+    required init?(coder: NSCoder) { nil }
+
+    /// Frames a second: smooth while walking, fewer in place, few while asleep.
+    var pace: Double { asleep ? 8 : still || arrived.map { t > $0 + 0.5 } ?? false && leave.map { t < $0 } ?? true ? 30 : 60 }
+    private var asleep: Bool { mood == .nap && leave == nil && arrived.map { t > $0 + 3 } ?? false }
+    var gone: Bool { leave.map { still ? t > $0 + 0.6 : t > $0 && puss.x > away - 3 } ?? false }
+
+    func advance(to now: Double) {
+        while !still, t < now - 0.0001 {
+            let dt = min(0.04, now - t); t += dt
+            step(); puss.move(CGFloat(dt))
+            if arrived == nil, abs(puss.x - seat) < 2 { arrived = t }
+        }
+        t = max(t, now)
+    }
+    private func step() {
+        if let leave, t >= leave {
+            let waking = mood == .nap && t < leave + wake
+            puss.act = waking ? .stretch : nil; puss.target = waking ? puss.x : away
+            return
+        }
+        puss.target = seat
+        guard let arrived else { return }
+        let a = t - arrived
+        switch mood {
+        case .logged: puss.act = a > 0.2 && a < 2.8 ? .wave : nil
+        case .stretch: puss.act = a > 0.6 && a < 5.2 ? .stretch : nil
+        case .worried: puss.act = .worry; puss.look = CGFloat(sin(a * 1.8))
+        case .nap: puss.act = .sleep
+        }
+    }
+
+    override func draw(_ dirty: NSRect) {
+        guard let c = NSGraphicsContext.current?.cgContext else { return }
+        c.saveGState()
+        if still { c.setAlpha(CGFloat(min(ramp(t, 0, 0.6), 1 - (leave.map { ramp(t, $0, $0 + 0.6) } ?? 0)))); c.beginTransparencyLayer(auxiliaryInfo: nil) }
+        c.translateBy(x: puss.x, y: 5); c.scaleBy(x: 1, y: -1); puss.draw()
+        if still { c.endTransparencyLayer() }
+        c.restoreGState()
+        guard let arrived else { return }
+        if mood == .nap { return leave == nil && !still ? snores(t, CGFloat(ramp(t, arrived + 1.2, arrived + 2.2))) : () }
+        guard let leave else { return }
+        let from = arrived + (mood == .stretch ? 0.9 : 0.3), shown = min(ramp(t, from, from + 0.3), 1 - ramp(t, leave - 0.7, leave - 0.3))
+        switch mood {
+        case .logged: bubble("Logged", shown, paw: true)
+        case .stretch: bubble("Time to stretch!", shown, paw: true)
+        case .worried(let what): bubble(what + "\nRun: daypaw status", shown, paw: false)
+        case .nap: break
+        }
+    }
 }
 
 func readJSON(_ url: URL) -> [String: Any]? {
@@ -209,7 +398,7 @@ func displayHeldAwake() -> Bool {
 
 final class Cat: NSObject, NSApplicationDelegate {
     let status: URL, sync: URL?, every: Double, stretchAfter: Double, patience: Double, again = 3600.0
-    let view = CatView(frame: NSRect(origin: .zero, size: size))
+    var view = CatView(.logged, still: false)
     lazy var panel: NSPanel = {
         let w = NSPanel(contentRect: view.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         w.isOpaque = false; w.backgroundColor = .clear; w.hasShadow = false; w.ignoresMouseEvents = true
@@ -299,9 +488,8 @@ final class Cat: NSObject, NSApplicationDelegate {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
         print("visit", mood); fflush(stdout)
         started = now; lastVisit = now
-        view.mood = mood; view.t = 0; view.leave = mood.stay.map { walk + $0 }
-        view.still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        view.needsDisplay = true
+        view = CatView(mood, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        panel.contentView = view
         panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - size.width, y: screen.visibleFrame.minY))
         panel.orderFrontRegardless()
         animate()
@@ -309,27 +497,25 @@ final class Cat: NSObject, NSApplicationDelegate {
 
     func getUp() {
         guard view.mood == .nap, view.leave == nil, panel.isVisible else { return }
-        view.leave = max(now - started, walk); animate()
+        view.leave = max(now - started, (view.arrived ?? walk) + 0.5); animate()
     }
 
-    /// 30 frames a second while moving, 8 while asleep.
     func animate() {
         frames?.invalidate()
-        let calm = view.mood == .nap && view.leave == nil && now - started > walk
-        let timer = Timer(timeInterval: calm ? 1.0 / 8 : 1.0 / 30, repeats: true) { [weak self] _ in self?.frame(calm) }
+        let pace = view.pace
+        let timer = Timer(timeInterval: 1 / pace, repeats: true) { [weak self] _ in self?.frame(pace) }
         frames = timer; RunLoop.main.add(timer, forMode: .common)
     }
-    func frame(_ calm: Bool) {
-        view.t = now - started; view.needsDisplay = true
-        if let leave = view.leave {
-            if view.t >= leave + walk + (view.mood == .nap ? wake : 0) { frames?.invalidate(); frames = nil; panel.orderOut(nil); next() }
-        } else if !calm, view.t > walk { animate() }
+    func frame(_ pace: Double) {
+        view.advance(to: now - started); view.needsDisplay = true
+        if view.gone { frames?.invalidate(); frames = nil; panel.orderOut(nil); next() } else if pace != view.pace { animate() }
     }
 }
 
 func snapshot(_ file: String) {
-    let shots: [(Mood, Double, Double?)] = [(.logged, 1.3, 8), (.logged, 3.9, 8), (.stretch, 2.9, 10.2), (.stretch, 4.6, 10.2), (.nap, 5, nil), (.nap, 7.4, nil),
-        (.nap, 8.7, 8), (.worried("Permission missing"), 4.2, 12), (.worried("Accivelle sync stopped"), 5.6, 12), (.logged, 8.9, 8)]
+    let shots: [(Mood, Double, Double?)] = [(.logged, 1.2, nil), (.logged, 4.2, nil), (.stretch, 5.5, nil), (.logged, 6, nil), (.nap, 7, nil), (.nap, 9.4, nil),
+        (.nap, 8.6, 8), (.worried("Permission missing"), 5, nil), (.worried("Accivelle sync stopped"), 6, nil), (.logged, 9.6, nil),
+        (.logged, 1.5, nil), (.nap, 1.5, nil)]  // the last row as with Reduce Motion
     let cols = 2, rows = (shots.count + 1) / 2, s: CGFloat = 2
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * s) * cols, pixelsHigh: Int(size.height * s) * rows, bitsPerSample: 8, samplesPerPixel: 4,
                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -337,8 +523,9 @@ func snapshot(_ file: String) {
     let c = NSGraphicsContext.current!.cgContext; c.scaleBy(x: s, y: s)
     for (i, shot) in shots.enumerated() {
         let cell = NSRect(x: CGFloat(i % cols) * size.width, y: CGFloat(rows - 1 - i / cols) * size.height, width: size.width, height: size.height)
-        c.saveGState(); (i % 4 < 2 ? rgb(0xE9EEF2) : rgb(0x23272E)).setFill(); cell.fill(); c.clip(to: cell); c.translateBy(x: cell.minX, y: cell.minY)
-        scene(shot.0, shot.1, leave: shot.2, still: false); c.restoreGState()
+        c.saveGState(); NSColor(cgColor: i % 4 < 2 ? rgb(0xE9EEF2) : rgb(0x23272E))!.setFill(); cell.fill(); c.clip(to: cell); c.translateBy(x: cell.minX, y: cell.minY)
+        let v = CatView(shot.0, still: i >= 10); if let leave = shot.2 { v.leave = leave }
+        v.advance(to: shot.1); v.draw(v.bounds); c.restoreGState()
     }
     try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: file))
 }
