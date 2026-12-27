@@ -5,20 +5,23 @@ from __future__ import annotations
 
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Optional
 
-LABEL = "com.daypaw.recorder"
-EXPORT_LABEL = "com.daypaw.export"
-SYNC_LABEL = "com.daypaw.accivelle"
-CAT_LABEL = "com.daypaw.cat"
+_LABELS = os.environ.get("DAYPAW_LABEL", "com.daypaw")  # changed only to test an install beside a real one
+LABEL = f"{_LABELS}.recorder"
+EXPORT_LABEL = f"{_LABELS}.export"
+SYNC_LABEL = f"{_LABELS}.accivelle"
+CAT_LABEL = f"{_LABELS}.cat"
 XCRUN = "/usr/bin/xcrun"
 EXPORT_INTERVAL = 1800  # seconds between Obsidian exports
 LAUNCHCTL = "/bin/launchctl"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"  # added by DayPaw'
 
 
 # -- single instance ---------------------------------------------------------
@@ -227,19 +230,54 @@ def _unload_agent(label: str) -> list[str]:
 
 
 def launcher_script(python: str) -> str:
+    # Not `-m daypaw`: that would look for code in the current folder before DayPaw's own.
+    start = "import sys; sys.path.pop(0); from daypaw.cli import main; sys.exit(main())"
     return (
         "#!/bin/sh\n"
         "# DayPaw command-line launcher (created by `daypaw install`).\n"
-        f'PYTHONPATH="{PROJECT_ROOT}${{PYTHONPATH:+:$PYTHONPATH}}" exec "{python}" -m daypaw "$@"\n'
+        f'PYTHONPATH="{PROJECT_ROOT}${{PYTHONPATH:+:$PYTHONPATH}}" exec "{python}" -c "{start}" "$@"\n'
     )
 
 
-def install_launcher(python: str) -> Optional[Path]:
-    """Put a `daypaw` command in ~/.local/bin when that folder is on PATH."""
-    bin_dir = Path.home() / ".local" / "bin"
-    on_path = str(bin_dir) in os.environ.get("PATH", "").split(os.pathsep)
-    if not on_path:
+def installed_app() -> Path:
+    """Where install.sh puts DayPaw. A copy anywhere else is someone's own checkout."""
+    return Path.home() / ".daypaw" / "app"
+
+
+def _profile() -> Path:
+    shell = os.path.basename(os.environ.get("SHELL", "zsh"))
+    return Path.home() / (".bash_profile" if shell == "bash" else ".zprofile")
+
+
+def add_to_path() -> Optional[Path]:
+    """Let new Terminal windows find ~/.local/bin. The file changed, or None if it wasn't needed."""
+    if str(Path.home() / ".local" / "bin") in os.environ.get("PATH", "").split(os.pathsep):
         return None
+    profile = _profile()
+    text = profile.read_text(encoding="utf-8", errors="surrogateescape") if profile.exists() else ""
+    if PATH_LINE in text:
+        return None
+    with open(profile, "a", encoding="utf-8") as f:
+        f.write(("" if not text or text.endswith("\n") else "\n") + PATH_LINE + "\n")
+    return profile
+
+
+def remove_from_path() -> list[str]:
+    notes = []
+    for name in (".zprofile", ".bash_profile"):
+        profile = Path.home() / name
+        if not profile.exists():
+            continue
+        text = profile.read_text(encoding="utf-8", errors="surrogateescape")
+        if PATH_LINE + "\n" in text:
+            profile.write_text(text.replace(PATH_LINE + "\n", ""), encoding="utf-8", errors="surrogateescape")
+            notes.append(f"Removed DayPaw's line from {profile}")
+    return notes
+
+
+def install_launcher(python: str) -> Optional[Path]:
+    """Put a `daypaw` command in ~/.local/bin."""
+    bin_dir = Path.home() / ".local" / "bin"
     target = bin_dir / "daypaw"
     script = launcher_script(python)
     if target.exists() and "DayPaw command-line launcher" not in target.read_text(errors="replace"):
@@ -261,6 +299,8 @@ def install_mac(data_dir: Path) -> list[str]:
     launcher = install_launcher(python)
     if launcher:
         notes.append(f"Command installed: {launcher} (run `daypaw today`)")
+        if profile := add_to_path():
+            notes.append(f"Added it to your PATH in {profile}: open a new Terminal window to use `daypaw`")
     return notes
 
 
@@ -270,6 +310,11 @@ def uninstall_mac() -> list[str]:
     if launcher.exists() and "DayPaw command-line launcher" in launcher.read_text(errors="replace"):
         launcher.unlink()
         notes.append(f"Removed {launcher}")
+        notes += remove_from_path()
+    app = installed_app()
+    if app.is_dir() and not (app / ".git").exists() and PROJECT_ROOT == app.resolve():
+        shutil.rmtree(app.parent, ignore_errors=True)
+        notes.append(f"Removed {app.parent}")
     return notes or ["DayPaw was not installed."]
 
 

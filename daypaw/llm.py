@@ -35,6 +35,10 @@ class LLMError(Exception):
     pass
 
 
+class EmptyAnswer(LLMError):
+    """The model spent its whole answer thinking. Asking again usually works."""
+
+
 def find_ollama() -> Optional[str]:
     found = shutil.which("ollama")
     if found:
@@ -126,7 +130,7 @@ class OllamaClient:
         reply = self._request("POST", "/api/chat", body)
         text = (reply.get("message") or {}).get("content", "")
         if not text.strip():
-            raise LLMError("The local model returned an empty answer.")
+            raise EmptyAnswer("The local model returned an empty answer.")
         return text.strip()
 
 
@@ -170,6 +174,17 @@ class LocalServer:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
         self.proc = None
+
+
+def installed(settings: dict) -> bool:
+    """Is there an Ollama to wait for? Without one, notes are finished as they are."""
+    if find_ollama():
+        return True
+    try:
+        return OllamaClient(settings.get("ollama_host", "127.0.0.1"),
+                            settings.get("ollama_port", DEFAULT_PORT)).is_running()
+    except LLMError:
+        return False
 
 
 def summarize(prompt: str, system: str, settings: dict, model_override: Optional[str] = None,

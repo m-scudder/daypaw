@@ -308,7 +308,7 @@ def cmd_export(args, paths: Paths) -> int:
     from .llm import find_ollama
 
     netguard.install(netguard.LOOPBACK, [p for p in [find_ollama()] if p] + _git_allow())
-    from .llm import summarize
+    from .llm import installed, summarize
     from .obsidian import VaultError, export_day, export_days, notes_dir
     from .weekly import export_weeks
 
@@ -318,7 +318,7 @@ def cmd_export(args, paths: Paths) -> int:
         print('Obsidian export is turned off ("obsidian": {"enabled": false} in config.json).')
         return 0
     summarizer = None
-    if not args.no_summary:
+    if not args.no_summary and installed(cfg.summary):
         def summarizer(prompt, system):
             return summarize(prompt, system, cfg.summary, args.model, log=log)
     try:
@@ -532,7 +532,7 @@ def cmd_status(args, paths: Paths) -> int:
         problems = status.get("problems") or []
         for code in problems:
             print("Permission:    " + problem_help(code))
-        if not problems and running:
+        if not problems and running and status.get("last_result") != "paused":
             print("Permissions:   OK (app, window title and idle time readable)")
         seen, missing = status.get("titles_seen", 0), status.get("titles_missing", 0)
         if seen:
@@ -613,6 +613,110 @@ def cmd_install(args, paths: Paths) -> int:
     return 0
 
 
+def cmd_setup(args, paths: Paths) -> int:
+    """Guide a new user through the macOS permissions, until window titles are readable."""
+    from . import service
+    from .adapters.base import NO_ACCESSIBILITY, permission_target, problem_help
+
+    if sys.platform != "darwin":
+        print("Nothing to set up on this platform.")
+        return 0
+    netguard.install(netguard.OFFLINE, ["/usr/bin/open", service.LAUNCHCTL])
+    import subprocess
+
+    def reading() -> Optional[dict]:
+        """The recorder's latest state, once it has made a reading since setup started."""
+        try:
+            status = json.loads(paths.status.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return status if status.get("last_tick_utc", 0) >= started else None
+
+    started, opened, told = int(time.time()), False, None
+    deadline = time.monotonic() + args.wait
+    print("Checking permissions. If macOS asks to let Python control \"System Events\" or your browser, click OK.")
+    while time.monotonic() < deadline:
+        status = reading()
+        problems = (status or {}).get("problems") or []
+        if status and status.get("last_result") == "paused":
+            print("DayPaw is installed but paused. Run `daypaw resume` to start recording.")
+            return 0
+        if status and status.get("last_result") == "recorded" and not problems:
+            print("\nDayPaw is recording. Look at your day with `daypaw today`, and find each day's note in:")
+            print(f"  {_notes_folder(paths)}")
+            return 0
+        if NO_ACCESSIBILITY in problems and not opened:
+            opened = True
+            target = permission_target()
+            subprocess.run(["/usr/bin/open", "-R", target])
+            subprocess.run(["/usr/bin/open",
+                            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"])
+            print("\nOne step for you: DayPaw needs Accessibility permission to read window titles.")
+            print("Two windows opened. Drag the Python app from Finder into the Accessibility list,")
+            print("and make sure its switch is on. (Or click +, press Cmd+Shift+G and paste this:")
+            print(f"  {target} )")
+            print("Waiting for it…", flush=True)
+        for code in problems:
+            if code != NO_ACCESSIBILITY and code != told:
+                told = code
+                print("\n" + problem_help(code), flush=True)
+        time.sleep(1)
+    print("\nNot finished yet. DayPaw records app names meanwhile. Run `daypaw setup` to continue,")
+    print("or `daypaw status` to see what is missing.")
+    return 1
+
+
+def _notes_folder(paths: Paths) -> Path:
+    from .config import load_config
+    from .obsidian import notes_dir
+
+    return notes_dir(load_config(paths.config).obsidian)
+
+
+def cmd_update(args, paths: Paths) -> int:
+    """Hand over to install.sh, a separate program, so DayPaw's own code never downloads anything."""
+    from . import service
+
+    script = service.PROJECT_ROOT / "install.sh"
+    if sys.platform != "darwin" or service.PROJECT_ROOT != service.installed_app().resolve() or not script.exists():
+        print(f"This copy runs from {service.PROJECT_ROOT}. Update it there with git pull, then run `daypaw install`.")
+        return 1
+    sys.stdout.flush()
+    os.execv("/bin/bash", ["/bin/bash", str(script)])
+
+
+def cmd_vault(args, paths: Paths) -> int:
+    """Show or change where the notes go."""
+    netguard.install(netguard.OFFLINE)
+    from .config import ConfigError, load_config, parse_config
+    from .obsidian import notes_dir, sync_problem
+
+    try:
+        load_config(paths.config)
+        if not args.folder:
+            print(f"Notes go to {_notes_folder(paths)}")
+            return 0
+        folder = Path(args.folder).expanduser().resolve()
+        if folder.exists() and not folder.is_dir():
+            raise SystemExit(f"daypaw: {folder} is not a folder")
+        problem = sync_problem(folder)
+        if problem and not args.allow_sync:
+            raise SystemExit(f"daypaw: {problem}, so your activity would leave this Mac. "
+                             "Choose another folder, or add --allow-sync to accept that.")
+        data = json.loads(paths.config.read_text(encoding="utf-8"))
+        settings = data.setdefault("obsidian", {})
+        settings["vault"] = str(folder)
+        settings["allow_synced_vault"] = bool(problem)
+        cfg = parse_config(data)
+    except ConfigError as e:
+        raise SystemExit(f"daypaw: {e}")
+    tmp = paths.config.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, paths.config)
+    print(f"Notes now go to {notes_dir(cfg.obsidian)}. Older notes stay where they are.")
+    return 0
+
+
 def cmd_uninstall(args, paths: Paths) -> int:
     from . import service
 
@@ -687,6 +791,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="is the recorder running, permissions").set_defaults(func=cmd_status)
     sub.add_parser("check", help="test OS permissions with one reading (values not shown)").set_defaults(func=cmd_check)
     sub.add_parser("permissions", help="macOS: open the Accessibility settings DayPaw needs").set_defaults(func=cmd_permissions)
+    u = sub.add_parser("setup", help="macOS: check the permissions and help with what's missing")
+    u.add_argument("--wait", type=float, default=300, help=argparse.SUPPRESS)
+    u.set_defaults(func=cmd_setup)
+    v = sub.add_parser("vault", help="show or change the folder your notes go to")
+    v.add_argument("folder", nargs="?", help="a folder, or your Obsidian vault")
+    v.add_argument("--allow-sync", action="store_true", help="accept a folder that iCloud or another service uploads")
+    v.set_defaults(func=cmd_vault)
+    sub.add_parser("update", help="macOS: get the newest version").set_defaults(func=cmd_update)
     sub.add_parser("install", help="start recording at login, now and on every login").set_defaults(func=cmd_install)
     sub.add_parser("uninstall", help="stop recording at login (keeps your data)").set_defaults(func=cmd_uninstall)
     return p

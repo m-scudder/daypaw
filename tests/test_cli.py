@@ -75,7 +75,16 @@ class CLITests(unittest.TestCase):
         self.assertEqual(plist["ProgramArguments"][-1], "run")
         self.assertTrue(plist["KeepAlive"])
         self.assertIn(str(ROOT), plist["EnvironmentVariables"]["PYTHONPATH"])
-        self.assertIn('-m daypaw "$@"', launcher_script("/usr/bin/python3"))
+
+    @unittest.skipIf(os.name == "nt", "shell script")
+    def test_launcher_ignores_code_in_the_current_folder(self):
+        script = self.data / "launch"
+        script.write_text(launcher_script(sys.executable))
+        for name in ("daypaw", "json"):
+            (self.data / name).mkdir()
+            (self.data / name / "__init__.py").write_text("raise SystemExit('wrong code')")
+        res = subprocess.run(["/bin/sh", str(script), "--version"], cwd=self.data, capture_output=True, text=True)
+        self.assertIn("DayPaw", res.stdout, res.stderr)
 
 
 class CatTests(unittest.TestCase):
