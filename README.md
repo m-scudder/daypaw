@@ -52,7 +52,7 @@ DayPaw picks up changes within 5 seconds. While `config.json` is broken, DayPaw
 records nothing rather than risk recording something you excluded.
 
 Always left out, whatever the settings: titles and addresses of private and
-incognito windows, bank, payment and insurance pages (shown only as "Private
+incognito windows, bank, loan, investing, payment and insurance pages (shown only as "Private
 page"), the settings a terminal shows in its title, and passwords,
 keys and tokens DayPaw recognizes in a command. Unusual ones can still get
 through, so exclude any app you'd rather not have recorded.

@@ -33,11 +33,13 @@ _MONEY_HOST = re.compile(
     r"|(?:^|\.)(?:sbi|onlinesbi|bankofamerica|chase|wellsfargo|citi|capitalone|americanexpress|barclays|hsbc"
     r"|lloydsbank|natwest|santander|monzo|revolut|wise|paypal|venmo|paytm|phonepe|mobikwik|billdesk|ccavenue|payu"
     r"|policybazaar|insurancedekho|coverfox|acko|godigit|licindia|starhealth|hdfcergo|icicilombard|bajajallianz"
-    r"|nivabupa|careinsurance|geico|progressive|statefarm|allstate|lemonade|aviva)"
+    r"|nivabupa|careinsurance|geico|progressive|statefarm|allstate|lemonade|aviva"
+    r"|lichousing|lichfl|bajajfinserv|pnbhousing|tatacapital|muthootfinance|manappuram|cibil|zerodha|groww|upstox)"
     r"\.(?:com|in|co|co\.in|co\.uk|org|net)$"
     r"|^pay\.|^(?:checkout|buy)\.stripe\.com$|^(?:api|checkout)\.razorpay\.com$", re.I)
 _MONEY_PATH = re.compile(r"/acs/", re.I)  # the bank's card check during a payment (3-D Secure)
-_MONEY_TITLE = re.compile(r"^(?:payment gateway|net ?banking|internet banking|online banking)$", re.I)
+_MONEY_TITLE = re.compile(r"^(?:payment gateway|net ?banking|internet banking|online banking)$"
+                          r"|\bLIC HFL\b|\bLIC Housing Finance\b", re.I)
 _ADDRESS = re.compile(r"^(?:https?://)?((?:[\w-]+\.)+[a-z]{2,})(/\S*)?$", re.I)
 
 _TERMINALS = re.compile(r"terminal|iterm|warp|ghostty|kitty|alacritty|wezterm|hyper|tabby|powershell|pwsh|^cmd", re.I)
@@ -70,7 +72,7 @@ def is_money(app: str, title: str, url: str = "") -> bool:
     places = [(urlsplit(url).hostname or "", urlsplit(url).path)] if url else []
     if m := _ADDRESS.match(page):  # a page without a title shows its address instead
         places.append((m.group(1), m.group(2) or ""))
-    return bool(_MONEY_TITLE.match(page)) or any(
+    return bool(_MONEY_TITLE.search(page)) or any(
         _MONEY_HOST.search(host) or (_MONEY_PATH.search(path) and "secure" in host) for host, path in places)
 
 

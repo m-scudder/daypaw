@@ -45,6 +45,7 @@ class CleanTests(unittest.TestCase):
     def test_bank_payment_and_insurance_pages(self):
         for title, url in [
             ("Accounts", "https://netbanking.hdfcbank.com/x"), ("Welcome", "https://www.onlinesbi.sbi.bank.in/a"),
+            ("Pay EMI | LIC HFL", ""), ("Home", "https://customer.lichousing.com/x"),
             ("Home", "https://secure.chase.com/web"), ("Renewal", "https://healthrenewal.policybazaar.com/p"),
             ("Pay", "https://pay.shop.example/1"), ("Checkout", "https://checkout.stripe.com/c/pay"),
             ("", "https://www.paypal.com/myaccount"), ("Payment Gateway - Google Chrome – Sam", ""),
