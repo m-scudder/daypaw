@@ -5,26 +5,65 @@ app in front, its window title, and how long since you last touched the
 keyboard or mouse. Python 3 standard library only. Nothing leaves your machine
 unless you connect Accivelle or keep the notes in a synced vault.
 
+## Install (macOS)
+
+Open Terminal, paste this and press Return:
+
+```
+curl -fsSL https://raw.githubusercontent.com/m-scudder/daypaw/main/install.sh | bash
+```
+
+1. **Command line tools.** If your Mac doesn't have Apple's free command line tools, a
+   window offers to install them. When it finishes, run the command again.
+2. **System Events.** macOS asks whether Python may control "System Events". Click OK. It
+   asks the same for your browser the first time you use it, and may ask about folders
+   such as Documents, where DayPaw looks for your git repositories.
+3. **Accessibility.** System Settings and a Finder window open. Drag the Python app from
+   Finder into the Accessibility list and switch it on. DayPaw needs this to read window
+   titles; it never records keystrokes or screenshots.
+
+The installer says when DayPaw is recording. It starts by itself at every login. The next
+day, open a new Terminal window and run `daypaw open` to see your day in the browser.
+
+- **Obsidian:** `daypaw vault "~/My Vault"` sends new notes to your own vault. You don't
+  need Obsidian: `daypaw open` shows the same notes as pages.
+- **Better wording (optional):** with [Ollama](https://ollama.com) and a model
+  installed, DayPaw rewords your commit messages on your Mac. It works without it.
+- **Update:** `daypaw update`
+- **Remove:** `daypaw uninstall` removes the program and keeps your data in
+  `~/Library/Application Support/DayPaw` and `~/DayPaw Vault`. Delete those folders to
+  remove everything, and switch Python off again under Accessibility.
+- **Something wrong?** `daypaw status` shows what is missing, and `daypaw setup` walks
+  through the permissions again. Report problems in
+  [Issues](https://github.com/m-scudder/daypaw/issues). They are public: `daypaw status`
+  contains app names and folder paths but no window titles, so check it before pasting.
+
+The code goes to `~/.daypaw/app`. To run it from a git checkout instead, use
+`python3 -m daypaw install` there and update with `git pull`.
+
 ## Everyday use
 
 ```
+daypaw open                  # the latest day as a page in your browser
+daypaw open --week           # the week's recap as a page
 daypaw today                 # active time by app and by title (local time)
 daypaw today --date yesterday --all
 daypaw summarize             # the day's summary, saved to its note
 daypaw summarize --dry-run   # the summary without a model, and exactly what a model would get
 daypaw week                  # recap of the week so far, or of last week on a Monday
 daypaw digest                # the day's facts as text, to read or paste anywhere
-daypaw export                # write daily and weekly notes to the Obsidian vault (runs every 30 min)
+daypaw export                # write daily and weekly notes (runs every 30 min)
 daypaw export --date yesterday   # rewrite one day's note
 daypaw connect               # copy finished days to Accivelle (approve once)
 daypaw sync / daypaw disconnect  # send now / stop and forget the sign-in
 daypaw cat on / off / now / demo  # a small desktop cat with four moods
 daypaw pause / daypaw resume # stop and restart recording
 daypaw status                # running? paused? permissions OK?
+daypaw setup                 # check permissions and help with what's missing
+daypaw vault ~/Notes         # keep the notes in another folder
+daypaw update                # get the newest version
 daypaw install / uninstall   # start at login (on by default after install)
 ```
-
-Without the `daypaw` launcher, run `python3 -m daypaw <command>` from this folder.
 
 ## Where things live
 
@@ -93,7 +132,14 @@ week, `--date` picks any other, and `--dry-run` and `--no-save` work as for
 `summarize`. "Still open" shows what is uncommitted when the note is written, so
 redoing an old week can change that part.
 
-## Obsidian daily notes
+## Pages
+
+`daypaw open` shows the latest day in your browser: the summary first, then the hours,
+with the work log and timeline folded below. `--date` picks a day and `--week` shows
+the weekly recap. The pages are files in DayPaw's data folder, made fresh from your
+notes each time. They contain no scripts and can't load anything from the internet.
+
+## Daily notes
 
 Every 30 minutes, and at login, DayPaw writes one note per day to
 `~/DayPaw Vault/Daily/YYYY-MM-DD.md`. Open that folder in Obsidian with
@@ -103,7 +149,8 @@ Every 30 minutes, and at login, DayPaw writes one note per day to
   run `daypaw summarize`.
 - Once a day is over, its note gets its summary and is marked `daypaw_status: final`.
   If Ollama isn't available, the note gets the plain summary, is marked
-  `needs-summary`, and later runs try again for 3 days. Days missed while the Mac
+  `needs-summary`, and later runs try again for 3 days. Without Ollama installed, it is
+  simply finished. Days missed while the Mac
   was off are caught up, going back up to 14 days.
 - Each note has frontmatter (active and idle minutes, top apps, and so on) for
   Dataview, followed by sections for the summary, time by app, window titles,
@@ -219,6 +266,8 @@ the front window's open file is in: the repository's folder, not the file's path
   Ollama "cloud" models, which forward prompts to ollama.com. If Ollama isn't
   running, DayPaw starts `ollama serve` on 127.0.0.1 for that one request and
   stops it afterwards.
+- `daypaw update` hands over to `install.sh`, which downloads the new version from
+  GitHub. It runs only when you ask, and sends nothing about you.
 - `sync` runs in its own process and may connect only to Accivelle, on port 443,
   at addresses looked up before the guard starts. `connect` may also use
   `127.0.0.1`, where the browser returns after you approve.
@@ -232,7 +281,7 @@ the front window's open file is in: the repository's folder, not the file's path
 1. **Automation → System Events.** macOS asks once, the first time DayPaw runs.
    Click OK.
 2. **Accessibility.** Open System Settings → Privacy & Security → Accessibility,
-   click +, and add the Python shown by `daypaw status`.
+   click +, and add the Python shown by `daypaw status`. `daypaw setup` opens both.
 
 Until both are granted, DayPaw records app names with empty titles, and
 `daypaw status` explains what's missing.
@@ -255,3 +304,7 @@ python3 -m unittest discover -s tests -t .
 The tests use synthetic data, temporary folders and mocked OS calls. They never
 open your real database. The Windows adapter is tested with mocked `ctypes` and
 has not been run on a real Windows machine yet.
+
+## License
+
+[MIT](LICENSE)

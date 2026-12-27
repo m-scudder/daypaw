@@ -26,7 +26,7 @@ import socket
 import ssl
 import subprocess
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -390,7 +390,7 @@ def fingerprint(text: str) -> str:
 def finished_notes(folder: Path):
     """(name, text) of every daily note, then every weekly one, that is ready."""
     for prefix, pattern, parse in (("", "????-??-??.md", date.fromisoformat),
-                                   (f"{WEEKLY}/", "????-W??.md", lambda s: date.fromisoformat(f"{s}-1"))):
+                                   (f"{WEEKLY}/", "????-W??.md", lambda s: datetime.strptime(f"{s}-1", "%G-W%V-%u"))):
         for path in sorted((folder / prefix).glob(pattern)):
             try:
                 parse(path.stem)

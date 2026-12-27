@@ -55,7 +55,9 @@ class StaticNetworkTests(unittest.TestCase):
                 self.assertLessEqual(used, allowed, f"unexpected network import(s): {used - allowed}")
 
     def test_no_third_party_imports(self):
-        stdlib = sys.stdlib_module_names
+        stdlib = getattr(sys, "stdlib_module_names", None)
+        if stdlib is None:
+            self.skipTest("needs Python 3.10")
         for path in PKG.rglob("*.py"):
             for name in imported_modules(path):
                 with self.subTest(file=path.name, module=name):

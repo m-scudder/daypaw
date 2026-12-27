@@ -25,6 +25,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
+from .llm import EmptyAnswer
 from . import web
 from .report import (DayReport, areas, big_snapshot, build_day_report, short_files, tidy_summary,
                      title_coverage)
@@ -99,7 +100,7 @@ def check_vault(settings: dict, home: Optional[Path] = None) -> Path:
         return vault  # the owner chose a synced vault knowingly
     problem = sync_problem(vault, home)
     if problem:
-        raise VaultError(f"Not writing to the Obsidian vault: {problem}, so your activity would "
+        raise VaultError(f"Not writing the notes: {problem}, so your activity would "
                          "leave this Mac. Set \"obsidian\": {\"vault\": ...} in config.json to a "
                          "local folder, or add \"allow_synced_vault\": true to accept that.")
     return vault
@@ -308,12 +309,19 @@ def write_summary(plan, summarizer: Optional[Summarizer]) -> tuple:
     prompt = plan.prompt()
     if not prompt or summarizer is None:
         return summaries.PLAIN, plan.render(), None
-    try:
-        model, reply = summarizer(prompt, summaries.SYSTEM)
-    except Exception as e:  # LLMError, connection refused, timeout...
-        return summaries.PLAIN, plan.render(), e
-    words = plan.check(reply)
-    return (model if words else summaries.PLAIN), plan.render(words), None
+    problem: Exception = EmptyAnswer("The local model's answer couldn't be used.")
+    for _ in range(2):  # a model sometimes thinks until it runs out of room; the next try is usually fine
+        try:
+            model, reply = summarizer(prompt, summaries.SYSTEM)
+        except EmptyAnswer as e:
+            problem = e
+            continue
+        except Exception as e:  # LLMError, connection refused, timeout...
+            return summaries.PLAIN, plan.render(), e
+        words = plan.check(reply)
+        if words:
+            return model, plan.render(words), None
+    return summaries.PLAIN, plan.render(), problem
 
 
 def export_day(store, config, day: date, *, tz=None, summarizer: Optional[Summarizer],
