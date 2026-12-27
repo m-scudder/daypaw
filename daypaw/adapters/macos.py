@@ -16,6 +16,7 @@ import subprocess
 from typing import Callable, Optional
 
 from ..models import Sample
+from ..privacy import PRIVATE_TITLE
 from ..web import clean_url
 from .base import NO_ACCESSIBILITY, NO_AUTOMATION, NO_BROWSER_AUTOMATION, AdapterError
 
@@ -120,7 +121,6 @@ BROWSERS = {
     "Brave Browser": _CHROMIUM, "Microsoft Edge": _CHROMIUM, "Vivaldi": _CHROMIUM,
     "Arc": _CHROMIUM, "Safari": _SAFARI, "Safari Technology Preview": _SAFARI,
 }
-PRIVATE_TITLE = "Private window"
 
 
 def _run_osascript(timeout: float = 4.0, script: str = SCRIPT) -> str:

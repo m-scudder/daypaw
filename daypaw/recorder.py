@@ -17,9 +17,11 @@ import os
 import sys
 import time
 import traceback
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import privacy
 from .adapters.base import PROBLEM_HELP, Adapter, AdapterError, problem_help
 from .config import ConfigError, ConfigWatcher
 from .models import ACTIVE
@@ -126,6 +128,8 @@ class Recorder:
             self.tracker.interrupt()
             return EXCLUDED
 
+        title, url = privacy.clean(sample.app, sample.title, sample.url)
+        sample = replace(sample, title=title, url=url)
         before = self.tracker.current
         self.tracker.observe(sample)
         after = self.tracker.current

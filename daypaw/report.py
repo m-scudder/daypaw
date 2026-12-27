@@ -5,11 +5,11 @@ anything excluded after it was recorded is still never printed."""
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Optional
 
-from . import timeutil, web
+from . import privacy, timeutil, web
 from .config import Config
 from .models import IDLE
 from .store import Store
@@ -56,14 +56,15 @@ def build_day_report(store: Store, config: Config, day: date, tz=None) -> DayRep
             continue
         if config.is_excluded(s.app, s.title, s.url):
             continue
+        title, url = privacy.clean(s.app, s.title, s.url)
         d = b - a
         report.active_seconds += d
         app_totals[s.app] += d
-        title_totals[(s.app, s.title)] += d
-        if s.title:
+        title_totals[(s.app, title)] += d
+        if title:
             report.titled_seconds += d
-        segments.append((a, b, s.app, s.title))
-        report.segments.append((a, b, s.app, s.title, s.url))
+        segments.append((a, b, s.app, title))
+        report.segments.append((a, b, s.app, title, url))
         report.first_active = a if report.first_active is None else min(report.first_active, a)
         report.last_active = b if report.last_active is None else max(report.last_active, b)
         t = a
@@ -230,7 +231,13 @@ def web_lines(r: DayReport, include_titles: bool = True, min_seconds: int = 30) 
 
 def format_digest(r: DayReport, tz=None, include_titles: bool = True, max_titles: int = 40,
                   coding=None) -> str:
-    """The day's facts for the model (or for pasting anywhere). Exclusions applied."""
+    """The day's facts for the model (or for pasting anywhere). Exclusions applied,
+    and pages on personal sites left out."""
+    personal = [s for s in r.segments if web.is_browser(s[2]) and web.is_personal(s[3], s[4])]
+    if personal:
+        hidden = {(s[2], s[3]) for s in personal}
+        r = replace(r, web=web_breakdown([s for s in r.segments if s not in personal]),
+                    timeline=[x for x in r.timeline if (x[2], x[3]) not in hidden])
     lines = [
         f"Date: {r.day.isoformat()} ({r.day.strftime('%A')}), times are local",
         f"Active {format_duration(r.active_seconds)}, idle {format_duration(r.idle_seconds)}, "
@@ -241,10 +248,10 @@ def format_digest(r: DayReport, tz=None, include_titles: bool = True, max_titles
     if coding:
         lines += ["", "CODE (from local git; commits are what was finished, 'not committed yet' is work in progress):"]
         lines += coding_lines(coding, tz, include_titles)
-    web = web_lines(r, include_titles)
-    if web:
+    pages = web_lines(r, include_titles)
+    if pages:
         lines += ["", "BROWSER (time per site or tool, with the documents, pages, PRs or pipelines opened):"]
-        lines += web
+        lines += pages
     titled = [x for x in r.by_title if x[1] and not web_is_browser(x[0]) and x[2] >= 30]
     if include_titles and titled:
         lines += ["", "OTHER WINDOWS (app — title: time):"]
@@ -273,8 +280,8 @@ SYSTEM_PROMPT = (
     "Every statement must come from the data: commit messages, repository names, document and "
     "page titles, pipelines, pull requests, issues. Never describe what was done inside an app "
     "(\"brainstorming\", \"debugging\", \"reviewing\") unless a title or commit says so. "
-    "Write about features and outcomes in plain words for a colleague: \"Added Bedrock model "
-    "support to the RCA agent\", not \"feat(llm): ...\". Never mention file names, file paths, "
+    "Write about features and outcomes in plain words for a colleague, without commit prefixes "
+    "like \"feat:\" or \"fix(x):\". Never mention file names, file paths, "
     "line counts, commit hashes or branch names. No advice, no productivity commentary, no filler."
 )
 
@@ -305,11 +312,17 @@ def build_summary_prompt(r: DayReport, tz=None, include_titles: bool = True, cod
         "project name in bold, then what changed in plain words. Skip bulk imports.\n"
         "- In progress: one line per project with uncommitted changes: project name in bold, "
         "then the feature or area being worked on, worked out from the file names. Don't list "
-        "the files.\n"
+        "the files. A branch name or time in an editor is not proof of unfinished work.\n"
+        "- A merge is not a feature: say what was merged.\n"
         "- Also worked on: named documents, pages, PRs/MRs, pipelines, issues, boards and "
         "meetings from BROWSER and OTHER WINDOWS, biggest first, at most 6. Leave out the "
-        "editor files and terminals already covered by Done or In progress.\n"
-        "- Time: active time and the 2-3 projects or tools that took the most time.\n"
+        "editor files and terminals already covered by Done or In progress. Put everything "
+        "about one project or client on one line, whatever app it was in. Never add times up: a "
+        "line that combines several things has no time.\n"
+        "- Leave out personal activity everywhere, the Time line too: films, music and videos, "
+        "shopping, travel, job searches, leave and HR pages, general web searches.\n"
+        "- Time: active time and the 2-3 work projects or tools that took the most time. If "
+        "little of the day was work, say just that.\n"
         "- Leave out a part completely (heading too) if it has nothing. At most 5 bullets per "
         "part, each under 20 words. No other headings, no intro or closing sentence.\n"
         f"{missing}"
