@@ -5,7 +5,8 @@ from datetime import date
 
 from daypaw.config import Config, parse_config
 from daypaw.privacy import HIDDEN, PRIVATE_PAGE, PRIVATE_TITLE, clean
-from daypaw.report import SYSTEM_PROMPT, build_day_report, build_summary_prompt, format_today
+from daypaw.report import build_day_report, format_digest, format_today
+from daypaw.summary import build_plan
 from daypaw.store import Store
 from tests.fakes import UTC, ts
 
@@ -91,13 +92,13 @@ class ReportTests(unittest.TestCase):
         s.open_session(BASE + 600, BASE + 1200, "Google Chrome", "Gift ideas - Google Chrome (Incognito)", "active",
                        "https://shop.example/gifts")
         r = build_day_report(s, Config(), DAY, UTC)
-        everything = format_today(r, UTC, 0) + build_summary_prompt(r, UTC) + repr(r)
+        everything = format_today(r, UTC, 0) + (format_digest(r, UTC) + build_plan(r).render()) + repr(r)
         for leak in ("tops3cret", "Apple_Terminal", "Gift ideas", "shop.example"):
             self.assertNotIn(leak, everything)
         self.assertEqual(r.active_seconds, 1200)
         hidden = build_day_report(s, parse_config({"excluded_title_keywords": ["incognito"]}), DAY, UTC)
         self.assertEqual(hidden.active_seconds, 600)  # exclusions still see the original title
-        self.assertNotIn(PRIVATE_TITLE, build_summary_prompt(r, UTC))
+        self.assertNotIn(PRIVATE_TITLE, (format_digest(r, UTC) + build_plan(r).render()))
 
     def test_personal_sites_stay_in_the_note_but_not_in_the_prompt(self):
         s = Store(":memory:")
@@ -108,16 +109,13 @@ class ReportTests(unittest.TestCase):
         for i, (title, url) in enumerate(pages):
             s.open_session(BASE + i * 600, BASE + i * 600 + 600, "Google Chrome", title, "active", url)
         r = build_day_report(s, Config(), DAY, UTC)
-        prompt = build_summary_prompt(r, UTC)
+        prompt = (format_digest(r, UTC) + build_plan(r).render())
         for gone in ("Goa", "booking.com", "netflix.com", "Time Off"):
             self.assertNotIn(gone, prompt)
         self.assertIn("Q2 plan", prompt)
         self.assertIn("Netflix engineering blog", prompt)
         self.assertIn("Hotels in Goa", format_today(r, UTC, 0))
         self.assertEqual(r.active_seconds, 3000)
-
-    def test_instructions_hold_no_example_work(self):
-        self.assertNotIn("Bedrock", SYSTEM_PROMPT)
 
 
 if __name__ == "__main__":

@@ -10,9 +10,9 @@ unless you connect Accivelle or keep the notes in a synced vault.
 ```
 daypaw today                 # active time by app and by title (local time)
 daypaw today --date yesterday --all
-daypaw summarize             # end-of-day summary from your local Ollama model
-daypaw summarize --dry-run   # show exactly what would go to the model, send nothing
-daypaw digest                # the same data as text, to read or paste anywhere
+daypaw summarize             # the day's summary, saved to its note
+daypaw summarize --dry-run   # the summary without a model, and exactly what a model would get
+daypaw digest                # the day's facts as text, to read or paste anywhere
 daypaw export                # write daily notes to the Obsidian vault (runs every 30 min)
 daypaw export --date yesterday   # rewrite one day's note
 daypaw connect               # copy finished days to Accivelle (approve once)
@@ -57,7 +57,23 @@ keys and tokens DayPaw recognizes in a command. Unusual ones can still get
 through, so exclude any app you'd rather not have recorded.
 
 Pages on clearly personal sites (travel, streaming, shopping, social) and leave,
-payslip and job search pages stay in the note but are not given to the model.
+payslip and job search pages stay in the note but are left out of the summary.
+
+## Summaries
+
+DayPaw works out the summary itself, so the times are exact and nothing is guessed:
+
+- **Done:** projects with commits that day.
+- **In progress:** projects with uncommitted changes. Having a project open doesn't count.
+- **Also worked on:** documents, meetings, tickets, reviews and pages, with everything
+  about one client or project on one line. Leisure sites, searches, private chats and
+  email subjects are left out.
+- **Time:** active time and what took the most of it.
+
+A local Ollama model only rewords the commit messages. It gets those messages and
+nothing else, not even the project's name. DayPaw checks each sentence and keeps your
+own wording when one adds a number or name, or skips part of the work. Without Ollama
+you get the same summary with the commit messages as you wrote them.
 
 ## Obsidian daily notes
 
@@ -65,18 +81,19 @@ Every 30 minutes, and at login, DayPaw writes one note per day to
 `~/DayPaw Vault/Daily/YYYY-MM-DD.md`. Open that folder in Obsidian with
 **Open folder as vault**.
 
-- Today's note is updated through the day, without a model summary.
-- Once a day is over, its note gets the local-model summary and is marked
-  `daypaw_status: final`. If Ollama isn't available, the note is marked
-  `needs-summary` and the next run tries again. Days missed while the Mac was
-  off are caught up, going back up to 14 days.
+- Today's note is updated through the day. Its summary comes after midnight, or when you
+  run `daypaw summarize`.
+- Once a day is over, its note gets its summary and is marked `daypaw_status: final`.
+  If Ollama isn't available, the note gets the plain summary, is marked
+  `needs-summary`, and later runs try again for 3 days. Days missed while the Mac
+  was off are caught up, going back up to 14 days.
 - Each note has frontmatter (active and idle minutes, top apps, and so on) for
   Dataview, followed by sections for the summary, time by app, window titles,
   a timeline and hours.
 - Anything you write under `## My notes` is kept. DayPaw never overwrites a
   file it didn't create.
 - Settings live in `config.json` under `"obsidian"`: `vault`, `folder`,
-  `summarize`, `lookback_days` and `enabled`.
+  `summarize` (whether scheduled notes use the model), `lookback_days` and `enabled`.
 - By default DayPaw refuses to write to a vault that would send data off the
   Mac: one stored in iCloud Drive, Dropbox, Google Drive or OneDrive, one in
   Documents or Desktop while iCloud syncs those folders, or one with Obsidian

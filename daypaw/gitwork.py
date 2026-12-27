@@ -328,24 +328,41 @@ def uncommitted_today(repo: str, lo: int, hi: int, run: Runner) -> list:
 
 # -- time per repository from window titles and pages -----------------------
 
-def match_time(repos: list[RepoDay], segments: Iterable[tuple]) -> None:
-    """Credit each active stretch to at most one repository (the longest name that matches)."""
+def _name_pattern(name: str):
+    """'money-smart-arcade' also matches a page called 'Money Smart Arcade'."""
+    parts = [re.escape(p) for p in re.split(r"[-_. ]+", name.casefold()) if p]
+    return re.compile(r"(?<![\w-])" + r"[-_. ]".join(parts) + r"(?![\w-])")
+
+
+def owner_finder(repos: list[RepoDay]) -> Callable:
+    """(app, title, url) -> the repository that window belongs to (the longest name that matches), or None."""
     named = sorted((r for r in repos if len(r.name) >= 3 and r.name.casefold() not in GENERIC_NAMES),
                    key=lambda r: -len(r.name))
-    patterns = [(r, re.compile(r"(?<![\w-])" + re.escape(r.name.casefold()) + r"(?![\w-])")) for r in named]
+    patterns = [(r, _name_pattern(r.name)) for r in named]
     by_project = {r.project.casefold(): r for r in repos if r.project}
-    for a, b, app, title, url in segments:
-        hit = None
+
+    def owner(app: str, title: str, url: str = "") -> Optional[RepoDay]:
         if url and web.is_browser(app):
             _, _, project = web.classify(title, url)
             if project:
                 hit = by_project.get(project.casefold())
-                if hit is None:
-                    tail = project.rsplit("/", 1)[-1].casefold()
-                    hit = next((r for r in named if r.name.casefold() == tail), None)
-        if hit is None:
-            t = (title or "").casefold()
-            hit = next((r for r, p in patterns if p.search(t)), None)
+                if hit is not None:
+                    return hit
+                tail = project.rsplit("/", 1)[-1].casefold()
+                hit = next((r for r in named if r.name.casefold() == tail), None)
+                if hit is not None:
+                    return hit
+        t = (title or "").casefold()
+        return next((r for r, p in patterns if p.search(t)), None)
+
+    return owner
+
+
+def match_time(repos: list[RepoDay], segments: Iterable[tuple]) -> None:
+    """Credit each active stretch to at most one repository."""
+    owner = owner_finder(repos)
+    for a, b, app, title, url in segments:
+        hit = owner(app, title, url)
         if hit is not None:
             hit.seconds += b - a
 

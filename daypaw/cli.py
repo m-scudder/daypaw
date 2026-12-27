@@ -117,20 +117,22 @@ def cmd_today(args, paths: Paths) -> int:
 
 def cmd_digest(args, paths: Paths) -> int:
     netguard.install(netguard.OFFLINE, _git_allow())
-    from .report import SYSTEM_PROMPT, build_day_report, build_summary_prompt
+    from .report import build_day_report, format_digest
 
     store, cfg = _open_report_inputs(paths)
     day = _parse_day(args.date)
     report = build_day_report(store, cfg, day)
     include_titles = not args.no_titles and bool(cfg.summary.get("include_titles", True))
     coding = _coding(report, cfg, paths, day == date.today())
-    print(SYSTEM_PROMPT + "\n\n" + build_summary_prompt(report, include_titles=include_titles, coding=coding))
+    print(format_digest(report, include_titles=include_titles, coding=coding))
     return 0
 
 
 def cmd_summarize(args, paths: Paths) -> int:
     from .llm import find_ollama
-    from .report import SYSTEM_PROMPT, build_day_report, build_summary_prompt, title_coverage
+    from .obsidian import write_summary
+    from .report import build_day_report, tidy_summary, title_coverage
+    from .summary import PLAIN, SYSTEM, build_plan, for_terminal
 
     if args.dry_run:
         netguard.install(netguard.OFFLINE, _git_allow())
@@ -138,7 +140,7 @@ def cmd_summarize(args, paths: Paths) -> int:
         from .service import LAUNCHCTL
 
         netguard.install(netguard.LOOPBACK, [p for p in [find_ollama()] if p] + _git_allow() + [LAUNCHCTL])
-    from .llm import LLMError, summarize
+    from .llm import summarize
 
     store, cfg = _open_report_inputs(paths)
     day = _parse_day(args.date)
@@ -147,27 +149,27 @@ def cmd_summarize(args, paths: Paths) -> int:
         print(f"No active time recorded for {day.isoformat()}; nothing to summarize.")
         return 0
     include_titles = not args.no_titles and bool(cfg.summary.get("include_titles", True))
-    prompt = build_summary_prompt(report, include_titles=include_titles,
-                                  coding=_coding(report, cfg, paths, day == date.today()))
+    plan = build_plan(report, _coding(report, cfg, paths, day == date.today()), include_titles)
     coverage = title_coverage(report)
     if include_titles and coverage < 50:
         _say(f"Note: window titles are known for only {coverage}% of this day's active time, so "
              "the summary can name apps but not much about what you did in them. "
              "Run `daypaw status` to check permissions.")
     if args.dry_run:
-        print("This exact text would be sent to the local model (nothing is sent in --dry-run):\n")
-        print(prompt)
+        print("What DayPaw writes by itself:\n")
+        print(for_terminal(plan.render()))
+        prompt = plan.prompt()
+        print("\n" + ("This exact text would be sent to the local model, to reword the commit messages "
+                      f"(nothing is sent in --dry-run):\n\n{SYSTEM}\n\n{prompt}" if prompt
+                      else "Nothing would be sent to the local model: there are no commit messages to reword."))
         return 0
-    try:
-        model, text = summarize(prompt, SYSTEM_PROMPT, cfg.summary, args.model, log=_say)
-    except LLMError as e:
-        _say(f"daypaw: {e}")
-        return 1
-    from .report import tidy_summary
-
+    model, text, error = write_summary(plan, lambda prompt, system: summarize(prompt, system, cfg.summary,
+                                                                              args.model, log=_say))
+    if error is not None:
+        _say(f"Commit messages are shown as they were written: {error}\n")
     text = tidy_summary(text)
-    print(f"DayPaw summary · {day.strftime('%A %d %b %Y')} · {model} (local)\n")
-    print(text)
+    print(f"DayPaw summary · {day.strftime('%A %d %b %Y')}{'' if model == PLAIN else f' · {model} (local)'}\n")
+    print(for_terminal(text))
     if not args.no_save and _save_summary(cfg, store, paths, day, model, text):
         _send_to_accivelle(cfg, paths, day)
     return 0
@@ -222,7 +224,7 @@ def _save_summary(cfg, store, paths: Paths, day, model: str, text: str) -> bool:
     if not cfg.obsidian.get("enabled", True):
         return False
     try:
-        status = export_day(store, cfg, day, summarizer=lambda prompt, system: (model, text),
+        status = export_day(store, cfg, day, summarizer=None, written=(model, text),
                             in_progress=day >= date.today(), force=True,
                             log=_file_logger(paths.log), git_cache=paths.root / "repos.json")
     except VaultError as e:
@@ -588,7 +590,7 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--all", action="store_true", help="show every title")
     t.set_defaults(func=cmd_today)
 
-    d = sub.add_parser("digest", help="print the day's privacy-filtered digest and prompt (no model)")
+    d = sub.add_parser("digest", help="print the day's privacy-filtered facts as text (no model)")
     d.add_argument("--date")
     d.add_argument("--no-titles", action="store_true", help="leave window titles out")
     d.set_defaults(func=cmd_digest)

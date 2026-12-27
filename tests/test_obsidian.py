@@ -2,12 +2,14 @@ import json
 import plistlib
 import tempfile
 import unittest
+from unittest import mock
 from datetime import date
 from pathlib import Path
 
 from daypaw.config import parse_config
 from daypaw.obsidian import (FINAL, IN_PROGRESS, MY_NOTES, NEEDS_SUMMARY, VaultError,
                              export_day, export_days, md, sync_problem)
+from daypaw.gitwork import Commit, RepoDay
 from daypaw.service import EXPORT_LABEL, build_export_plist
 from daypaw.store import Store
 from tests.fakes import UTC, ts
@@ -41,7 +43,15 @@ class ObsidianTests(unittest.TestCase):
 
     def summarizer(self, prompt, system):
         self.calls.append(prompt)
-        return "fake-model", "You worked on notes.md."
+        return "fake-model", "1: Added an export for refunds."
+
+    def with_commit(self):
+        """A commit in the day's repository, so there is something for the model to reword."""
+        c = Commit(ts(2026, 3, 2, 9, 5), "a1", "feat: add an export for refunds", "main", [("a.py", 9, 1)])
+        patch = mock.patch("daypaw.gitwork.for_report",
+                           lambda *a, **k: [RepoDay("/x/shop-api", "shop-api", "acme/shop-api", commits=[c])])
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def note(self, day):
         return (self.vault / "Daily" / f"{day.isoformat()}.md").read_text(encoding="utf-8")
@@ -52,12 +62,14 @@ class ObsidianTests(unittest.TestCase):
         return export_day(self.store, self.cfg, day, tz=UTC, home=self.home, **kw)
 
     def test_final_note_has_summary_tables_and_frontmatter(self):
+        self.with_commit()
         self.assertEqual(self.export(DAY), FINAL)
         text = self.note(DAY)
         self.assertTrue(text.startswith("---\ndate: 2026-03-02\n"))
         self.assertIn("daypaw_status: final", text)
         self.assertIn("active_minutes: 40", text)
-        self.assertIn("You worked on notes.md.", text)
+        self.assertIn("- **shop-api**: Added an export for refunds\n", text)
+        self.assertIn("*Written by fake-model on this Mac.*", text)
         self.assertIn("**Apps:** Editor 30m · Browser 10m", text)
         self.assertIn("> **Timeline**", text)
         self.assertIn("> [!info]- Timeline", text)
@@ -71,6 +83,7 @@ class ObsidianTests(unittest.TestCase):
         self.assertEqual(md("[[x]] #tag <b>"), r"\[\[x\]\] \#tag \<b\>")
 
     def test_final_notes_are_not_rewritten_but_my_notes_survive_refresh(self):
+        self.with_commit()
         self.export(TODAY, in_progress=True, summarizer=None)
         path = self.vault / "Daily" / f"{TODAY.isoformat()}.md"
         path.write_text(path.read_text() + "Met Priya about the launch.\n")
@@ -81,13 +94,29 @@ class ObsidianTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.export(DAY, force=True), FINAL)
 
-    def test_failed_summary_is_retried(self):
+    def test_without_the_model_the_note_is_still_useful_and_retried(self):
+        self.with_commit()
         def broken(prompt, system):
             raise ConnectionRefusedError("Ollama is not running")
         self.assertEqual(self.export(DAY, summarizer=broken), NEEDS_SUMMARY)
-        self.assertIn("No summary yet: Ollama is not running", self.note(DAY))
+        self.assertIn("- **shop-api**: Add an export for refunds\n", self.note(DAY))
+        self.assertIn("*Written by DayPaw on this Mac.", self.note(DAY))
         self.assertEqual(self.export(DAY), FINAL)
-        self.assertIn("You worked on notes.md.", self.note(DAY))
+        self.assertIn("Added an export for refunds", self.note(DAY))
+
+    def test_a_day_stops_waiting_for_the_model(self):
+        self.with_commit()
+        def broken(prompt, system):
+            raise ConnectionRefusedError("Ollama is not running")
+        for today, status in ((date(2026, 3, 5), NEEDS_SUMMARY), (date(2026, 3, 6), FINAL)):
+            res = export_days(self.store, self.cfg, today, tz=UTC, summarizer=broken, home=self.home)
+            self.assertEqual(res[DAY], status)
+        self.assertIn("- **shop-api**: Add an export for refunds\n", self.note(DAY))
+
+    def test_a_day_without_commits_needs_no_model(self):
+        self.assertEqual(self.export(DAY), FINAL)
+        self.assertEqual(self.calls, [])
+        self.assertIn("(Editor, 30m)", self.note(DAY))
 
     def test_never_overwrites_a_file_daypaw_did_not_write(self):
         path = self.vault / "Daily" / f"{DAY.isoformat()}.md"
@@ -97,6 +126,7 @@ class ObsidianTests(unittest.TestCase):
         self.assertEqual(path.read_text(), "# My own journal\n")
 
     def test_export_days_finishes_past_days_and_refreshes_today(self):
+        self.with_commit()
         res = export_days(self.store, self.cfg, TODAY, tz=UTC, summarizer=self.summarizer,
                           home=self.home)
         self.assertEqual(res[DAY], FINAL)
@@ -143,9 +173,8 @@ class ObsidianTests(unittest.TestCase):
         self.assertTrue((icloud / "DayPaw" / f"{DAY.isoformat()}.md").exists())
 
     def test_summary_asked_for_today_survives_refreshes(self):
-        def asked(prompt, system):
-            return "m1", "## Overview\nYou fixed the export bug."
-        self.export(TODAY, in_progress=True, summarizer=asked)
+        self.export(TODAY, in_progress=True, summarizer=None,
+                    written=("m1", "## Overview\nYou fixed the export bug."))
         text = self.note(TODAY)
         self.assertIn("#### Overview", text)  # can't break the note's own sections
         self.assertIn("before the day ended", text)
