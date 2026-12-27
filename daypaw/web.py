@@ -69,6 +69,21 @@ def is_browser(app: str) -> bool:
     return a in BROWSER_APPS
 
 
+# Sites that are personal for nearly everyone. They stay in the local note but are
+# not given to the model. Mixed-use sites (YouTube, Amazon's AWS) are not listed.
+_PERSONAL = re.compile(
+    r"(?:^|\.)(?:booking|airbnb|expedia|hotels|agoda|tripadvisor|skyscanner|makemytrip|goibibo|cleartrip|kayak|vrbo"
+    r"|netflix|primevideo|hotstar|disneyplus|hulu|max|spotify|twitch|crunchyroll|sonyliv|zee5|jiosaavn"
+    r"|flipkart|myntra|ebay|etsy|aliexpress|swiggy|zomato|blinkit|ubereats|doordash|bookmyshow"
+    r"|instagram|facebook|tiktok|snapchat|pinterest|tinder|bumble|hinge)\.(?:com|in|co|co\.uk|co\.in)$")
+_PERSONAL_PAGE = re.compile(r"\b(?:time off|leave balance|manage leave|payslips?|job search)\b", re.I)
+
+
+def is_personal(title: str, url: str = "") -> bool:
+    host = (urlsplit(url).hostname or "") if url else ""
+    return bool(_PERSONAL.search(host) or _PERSONAL_PAGE.search(title or ""))
+
+
 def page_title(title: str) -> str:
     return _BROWSER_SUFFIX.sub("", (title or "").strip())
 

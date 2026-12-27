@@ -36,6 +36,14 @@ class RecorderTests(unittest.TestCase):
                         status_path=self.root / "status.json", clock=self.clock, tz=UTC,
                         log=self.messages.append)
 
+    def test_private_details_never_reach_the_database(self):
+        r = self.make(ScriptedAdapter([("Terminal", "site — run MY_KEY\\=tops3cret PATH=/x — 80×24", 0),
+                                       ("Google Chrome", "Gift ideas - Google Chrome (Incognito)", 0)]))
+        for _ in range(2):
+            self.assertEqual(r.tick(), RECORDED)
+            self.clock.advance(5)
+        self.assertEqual([x[3] for x in rows(self.store)], ["site — run — 80×24", "Private window"])
+
     def test_activities_logged_counts_only_new_active_sessions(self):
         seq = [("Editor", "a", 0, 1), ("Editor", "a", 0, 1), ("Editor", "b", 0, 2), ("Vault", "x", 0, 2),
                ("Editor", "b", 0, 3), ("Editor", "b", 400, 3), ("Mail", "c", 0, 4)]

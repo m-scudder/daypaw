@@ -50,6 +50,14 @@ reports check the list again, so adding an exclusion later also hides old data.
 DayPaw picks up changes within 5 seconds. While `config.json` is broken, DayPaw
 records nothing rather than risk recording something you excluded.
 
+Always left out, whatever the settings: titles and addresses of private and
+incognito windows, the settings a terminal shows in its title, and passwords,
+keys and tokens DayPaw recognizes in a command. Unusual ones can still get
+through, so exclude any app you'd rather not have recorded.
+
+Pages on clearly personal sites (travel, streaming, shopping, social) and leave,
+payslip and job search pages stay in the note but are not given to the model.
+
 ## Obsidian daily notes
 
 Every 30 minutes, and at login, DayPaw writes one note per day to
