@@ -171,11 +171,11 @@ def cmd_summarize(args, paths: Paths) -> int:
     print(f"DayPaw summary · {day.strftime('%A %d %b %Y')}{'' if model == PLAIN else f' · {model} (local)'}\n")
     print(for_terminal(text))
     if not args.no_save and _save_summary(cfg, store, paths, day, model, text):
-        _send_to_accivelle(cfg, paths, day)
+        _send_to_accivelle(cfg, paths, day.isoformat())
     return 0
 
 
-def _send_to_accivelle(cfg, paths: Paths, day, wait: float = 40) -> None:
+def _send_to_accivelle(cfg, paths: Paths, name: str, wait: float = 40) -> None:
     """Have the background job copy the note now. This process stays offline."""
     from .accivelle import LEFT_ALONE, fingerprint, load_state, note_to_send
     from .obsidian import notes_dir
@@ -184,7 +184,7 @@ def _send_to_accivelle(cfg, paths: Paths, day, wait: float = 40) -> None:
     if not load_state(paths.accivelle).get("connected"):
         return
     try:
-        text = note_to_send(notes_dir(cfg.obsidian) / f"{day.isoformat()}.md")
+        text = note_to_send(notes_dir(cfg.obsidian) / f"{name}.md")
     except OSError as e:
         sync_now()  # the background job has its own access to the vault
         _say(f"Couldn't check the copy to Accivelle: {e.strerror or e}. See `daypaw status`.")
@@ -194,7 +194,7 @@ def _send_to_accivelle(cfg, paths: Paths, day, wait: float = 40) -> None:
     wanted, start, kicked, before = fingerprint(text), time.monotonic(), None, None
     while True:
         state = load_state(paths.accivelle)
-        there = state["days"].get(day.isoformat(), {})
+        there = state["days"].get(name, {})
         if there.get("result") == LEFT_ALONE:
             print("Not copied to Accivelle: you changed or deleted that note there, so DayPaw leaves it alone.")
             return
@@ -243,14 +243,15 @@ def _save_summary(cfg, store, paths: Paths, day, model: str, text: str) -> bool:
 def cmd_week(args, paths: Paths) -> int:
     """The week containing yesterday, so on a Monday it is the week that just ended."""
     from .llm import find_ollama
-    from .obsidian import VaultError, write_summary
+    from .obsidian import WEEKLY, VaultError, write_summary
+    from .service import LAUNCHCTL
     from .summary import PLAIN, SYSTEM, for_terminal
-    from .weekly import export_week, monday, plan_week, week_label, week_path
+    from .weekly import export_week, monday, plan_week, week_label, week_name, week_path
 
     if args.dry_run:
         netguard.install(netguard.OFFLINE, _git_allow())
     else:
-        netguard.install(netguard.LOOPBACK, [p for p in [find_ollama()] if p] + _git_allow())
+        netguard.install(netguard.LOOPBACK, [p for p in [find_ollama()] if p] + _git_allow() + [LAUNCHCTL])
     from .llm import summarize
 
     store, cfg = _open_report_inputs(paths)
@@ -284,6 +285,7 @@ def cmd_week(args, paths: Paths) -> int:
         return 1
     if status:
         print(f"\nSaved to {week_path(cfg.obsidian, first)}")
+        _send_to_accivelle(cfg, paths, f"{WEEKLY}/{week_name(first)}")
     else:
         _say("\nNot saved to Obsidian: a note with that name exists that DayPaw didn't write.")
     return 0
@@ -428,7 +430,7 @@ def cmd_sync(args, paths: Paths) -> int:
     finally:
         lock.release()
     if sys.stdout is not None and sys.stdout.isatty():
-        print(f"{len(done)} day{'' if len(done) == 1 else 's'} updated in Accivelle.")
+        print(f"{len(done)} note{'' if len(done) == 1 else 's'} updated in Accivelle.")
     return 0
 
 
@@ -439,7 +441,7 @@ def _accivelle_status(paths: Paths) -> str:
     if not state.get("connected"):
         return "not connected (run: daypaw connect)"
     results = [d.get("result") for d in state["days"].values()]
-    text = f"connected, {results.count(SENT)} days sent"
+    text = f"connected, {results.count(SENT)} notes sent"
     if results.count(LEFT_ALONE):
         text += f", {results.count(LEFT_ALONE)} left alone because you changed them there"
     if state.get("last_sync"):

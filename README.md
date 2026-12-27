@@ -87,7 +87,7 @@ also fills in the last two weeks.
 `daypaw week` writes the recap of the week so far. `--last` redoes the last finished
 week, `--date` picks any other, and `--dry-run` and `--no-save` work as for
 `summarize`. "Still open" shows what is uncommitted when the note is written, so
-redoing an old week can change that part. Weekly notes are not copied to Accivelle.
+redoing an old week can change that part.
 
 ## Obsidian daily notes
 
@@ -121,11 +121,12 @@ Every 30 minutes, and at login, DayPaw writes one note per day to
 notes** ticked and click **Allow**. From then on, a background job copies every
 finished day to `DayPaw/YYYY-MM-DD.md` in Accivelle, every 30 minutes and at login.
 `daypaw summarize` also copies that day right away, today included. The final
-version replaces it after midnight.
+version replaces it after midnight. Weekly notes go to `DayPaw/Weekly/` the same way:
+once the week is over, or right away when you run `daypaw week`.
 
 - **Sent:** the whole finished note: summary, work log, commit messages, and page
   and window titles. The first run also sends the finished days already in the vault.
-- **Not sent:** today's note until you run `daypaw summarize`, anything under `## My notes`, and files
+- **Not sent:** today's or this week's note until you run `daypaw summarize` or `daypaw week`, anything under `## My notes`, and files
   DayPaw didn't write.
 - A note you edit or delete in Accivelle is left alone from then on. An empty note
   that was already there for a day is filled in.

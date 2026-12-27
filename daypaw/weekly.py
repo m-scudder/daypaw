@@ -18,13 +18,12 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import gitwork, summary as summaries
-from .obsidian import (FINAL, IN_PROGRESS, MY_NOTES, NEEDS_SUMMARY, RETRY_DAYS, STATUS_KEY, Summarizer,
-                       _clock, _yaml_str, check_vault, notes_dir, read_existing, write_atomic, write_summary)
+from .obsidian import (FINAL, IN_PROGRESS, MY_NOTES, NEEDS_SUMMARY, RETRY_DAYS, STATUS_KEY, WEEKLY,
+                       Summarizer, _clock, _yaml_str, check_vault, notes_dir, read_existing, write_atomic, write_summary)
 from .report import DayReport, build_day_report, title_coverage
 from .summary import Also, Plan, Project, _facts, _join, _md, _sentence, _unfinished
 from .timeutil import format_duration, local_date
 
-FOLDER = "Weekly"
 WEEKS_BACK = 2         # finished weeks the scheduled run fills in
 MAX_PROJECTS = 8
 MAX_ALSO = 8
@@ -184,7 +183,7 @@ def render_note(first: date, plan: WeekPlan, *, status: str, model: str, summary
 
 
 def week_path(settings: dict, first: date) -> Path:
-    return notes_dir(settings) / FOLDER / f"{week_name(first)}.md"
+    return notes_dir(settings) / WEEKLY / f"{week_name(first)}.md"
 
 
 def export_week(store, config, first: date, today: date, *, tz=None, summarizer: Optional[Summarizer] = None,

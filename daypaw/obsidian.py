@@ -35,6 +35,7 @@ FINAL = "final"
 IN_PROGRESS = "in-progress"
 NEEDS_SUMMARY = "needs-summary"
 MY_NOTES = "## My notes"
+WEEKLY = "Weekly"  # the folder for weekly notes, inside the notes folder
 STATUS_KEY = "daypaw_status"
 
 SYNC_PLUGINS = ("obsidian-git", "remotely-save", "remotely-secure", "obsidian-livesync",

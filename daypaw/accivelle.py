@@ -1,11 +1,12 @@
-"""Copy finished daily notes to Accivelle (the owner's own notes app).
+"""Copy finished daily and weekly notes to Accivelle (the owner's own notes app).
 
 This is the only part of DayPaw that reaches the internet. It runs in its own
 process (`daypaw sync`), where netguard allows one host and nothing else.
 
-- Only finished notes (`daypaw_status: final`), and today's once you have run
-  `daypaw summarize`, are sent, without "My notes".
-- Only `<folder>/YYYY-MM-DD.md` is ever read or written in Accivelle.
+- Only finished notes (`daypaw_status: final`), and today's or this week's once you
+  have run `daypaw summarize` or `daypaw week`, are sent, without "My notes".
+- Only `<folder>/YYYY-MM-DD.md` and `<folder>/Weekly/YYYY-Www.md` are ever read or
+  written in Accivelle.
 - A note that was edited or deleted in Accivelle is left alone. An empty one is filled in.
 - The sign-in key lives in the macOS Keychain, never in a file or the log.
 """
@@ -31,7 +32,7 @@ from typing import Callable, Optional
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .netguard import ACCIVELLE_HOST
-from .obsidian import FINAL, IN_PROGRESS, MY_NOTES, STATUS_KEY, read_existing, write_atomic
+from .obsidian import FINAL, IN_PROGRESS, MY_NOTES, STATUS_KEY, WEEKLY, read_existing, write_atomic
 
 ORIGIN = f"https://{ACCIVELLE_HOST}"
 SCOPES = "notes:read notes:write offline_access"
@@ -281,7 +282,8 @@ class _Callback:
 # -- notes -------------------------------------------------------------------
 
 class Notes:
-    """Accivelle's note tools, limited to DayPaw's own daily notes."""
+    """Accivelle's note tools, limited to DayPaw's own notes. A note's name is
+    '2026-03-02', or 'Weekly/2026-W10'."""
 
     def __init__(self, web: Http, sign_in: SignIn, folder: str):
         self.web, self.sign_in, self.folder = web, sign_in, folder
@@ -289,18 +291,18 @@ class Notes:
         self._ready = False
         self._id = 0
 
-    def path(self, day: date) -> str:
-        return f"{self.folder}/{day.isoformat()}.md"
+    def path(self, name: str) -> str:
+        return f"{self.folder}/{name}.md"
 
-    def create(self, day: date, text: str) -> str:
-        return str(self._tool("create_note", {"path": self.path(day), "content": text})["version"])
+    def create(self, name: str, text: str) -> str:
+        return str(self._tool("create_note", {"path": self.path(name), "content": text})["version"])
 
-    def read(self, day: date) -> tuple:
-        r = self._tool("read_note", {"path": self.path(day)})
+    def read(self, name: str) -> tuple:
+        r = self._tool("read_note", {"path": self.path(name)})
         return str(r["version"]), str(r["content"])
 
-    def update(self, day: date, text: str, version: str) -> str:
-        return str(self._tool("update_note", {"path": self.path(day), "content": text,
+    def update(self, name: str, text: str, version: str) -> str:
+        return str(self._tool("update_note", {"path": self.path(name), "content": text,
                                               "expectedVersion": version})["version"])
 
     def _rpc(self, method: str, params: dict, notify: bool = False) -> dict:
@@ -386,14 +388,17 @@ def fingerprint(text: str) -> str:
 
 
 def finished_notes(folder: Path):
-    for path in sorted(folder.glob("????-??-??.md")):
-        try:
-            day = date.fromisoformat(path.stem)
-        except ValueError:
-            continue
-        text = note_to_send(path)
-        if text is not None:
-            yield day, text
+    """(name, text) of every daily note, then every weekly one, that is ready."""
+    for prefix, pattern, parse in (("", "????-??-??.md", date.fromisoformat),
+                                   (f"{WEEKLY}/", "????-W??.md", lambda s: date.fromisoformat(f"{s}-1"))):
+        for path in sorted((folder / prefix).glob(pattern)):
+            try:
+                parse(path.stem)
+            except ValueError:
+                continue
+            text = note_to_send(path)
+            if text is not None:
+                yield prefix + path.stem, text
 
 
 def load_state(path: Path) -> dict:
@@ -417,13 +422,13 @@ def _same(a: str, b: str) -> bool:
     return a.strip() == b.strip()
 
 
-def _send(notes: Notes, day: date, text: str, before: Optional[dict], tried: list) -> tuple:
+def _send(notes: Notes, name: str, text: str, before: Optional[dict], tried: list) -> tuple:
     """(what happened, version in Accivelle). `tried` has the hashes of texts already sent
-    for this day without an answer, which may have arrived."""
+    for this note without an answer, which may have arrived."""
     try:
         if before is None:
-            return SENT, notes.create(day, text)
-        return SENT, notes.update(day, text, before["version"])
+            return SENT, notes.create(name, text)
+        return SENT, notes.update(name, text, before["version"])
     except ToolFailed as e:
         if e.code == "NOT_FOUND":  # deleted in Accivelle, or its folder was made private
             return LEFT_ALONE, ""
@@ -431,7 +436,7 @@ def _send(notes: Notes, day: date, text: str, before: Optional[dict], tried: lis
             raise
     # Either the owner changed it there, or an earlier run was cut off after sending.
     try:
-        version, there = notes.read(day)
+        version, there = notes.read(name)
     except ToolFailed as e:
         if e.code == "NOT_FOUND":
             return LEFT_ALONE, ""
@@ -441,16 +446,16 @@ def _send(notes: Notes, day: date, text: str, before: Optional[dict], tried: lis
     # Ours, from a run that was cut off; or an empty note that was there before DayPaw's
     # (opening a date in Accivelle can make one). A note of ours that was emptied is an edit.
     if _hash(there.strip()) in tried or (before is None and not there.strip()):
-        return _send(notes, day, text, {"version": version}, [])
+        return _send(notes, name, text, {"version": version}, [])
     return LEFT_ALONE, version
 
 
 def sync(notes: Notes, folder: Path, state_path: Path, log: Callable[[str], None] = lambda m: None) -> dict:
-    """Send every day that is ready and new or changed. Progress is saved after each note."""
-    state = load_state(state_path)
+    """Send every note that is ready and new or changed. Progress is saved after each note."""
+    state = load_state(state_path)  # "days" holds the weekly notes too
     days, done, failed = state["days"], {}, None
-    for day, text in finished_notes(folder):
-        key, digest = day.isoformat(), fingerprint(text)
+    for key, text in finished_notes(folder):
+        digest = fingerprint(text)
         before = days.get(key)
         if before and (before["result"] == LEFT_ALONE or before["hash"] == digest):
             continue
@@ -460,7 +465,7 @@ def sync(notes: Notes, folder: Path, state_path: Path, log: Callable[[str], None
             tried.append(attempt)
             save_state(state_path, state)
         try:
-            result, version = _send(notes, day, text, before, earlier)
+            result, version = _send(notes, key, text, before, earlier)
         except ToolFailed as e:
             failed = f"{key} was refused by Accivelle ({e.code})"
             log(f"Accivelle: {failed}.")
