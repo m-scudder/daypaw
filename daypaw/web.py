@@ -76,7 +76,7 @@ _PERSONAL = re.compile(
     r"|netflix|primevideo|hotstar|disneyplus|hulu|max|spotify|twitch|crunchyroll|sonyliv|zee5|jiosaavn"
     r"|flipkart|myntra|ebay|etsy|aliexpress|swiggy|zomato|blinkit|ubereats|doordash|bookmyshow"
     r"|instagram|facebook|tiktok|snapchat|pinterest|tinder|bumble|hinge)\.(?:com|in|co|co\.uk|co\.in)$")
-_PERSONAL_PAGE = re.compile(r"\b(?:time off|leave balance|manage leave|payslips?|job search)\b", re.I)
+_PERSONAL_PAGE = re.compile(r"^private (?:window|page)$|\b(?:time off|leave balance|manage leave|payslips?|job search)\b", re.I)
 
 
 def is_personal(title: str, url: str = "") -> bool:
