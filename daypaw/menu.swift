@@ -81,7 +81,7 @@ struct Status {
 
 final class MenuCat: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let python: String, root: String, data: URL, labels: String
-    var running: Process?, item: NSStatusItem?, shown: Face?
+    var busy: Timer?, running: Process?, item: NSStatusItem?, shown: Face?
     let binary = CommandLine.arguments[0]
     lazy var born = MenuCat.stamp(binary)
     var missing = 0
@@ -160,6 +160,16 @@ final class MenuCat: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let what = sender.representedObject as? String else { return }
         try? what.write(to: data.appendingPathComponent("open.txt"), atomically: true, encoding: .utf8)
         start("/bin/launchctl", ["kickstart", "gui/\(getuid())/\(labels).open"])
+        busy?.invalidate()
+        item?.button?.appearsDisabled = true  // dimmed until it has opened: the job removes open.txt
+        let since = Date()
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] t in
+            guard let self else { return t.invalidate() }
+            if Date().timeIntervalSince(since) > 60 || !FileManager.default.fileExists(atPath: data.appendingPathComponent("open.txt").path) {
+                t.invalidate(); item?.button?.appearsDisabled = false
+            }
+        }
+        busy = timer; RunLoop.main.add(timer, forMode: .common)
     }
 
     @objc func fix() { NSWorkspace.shared.open(data.appendingPathComponent("setup.command")) }

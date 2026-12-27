@@ -128,10 +128,21 @@ class MenuTests(HomeCase):
         self.paths.wanted.write_text("week")
         with mock.patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
             self.run_cmd(cli.cmd_show)
+        self.assertFalse(self.paths.wanted.exists())  # tells the cat it is done
         shown = Path(run.call_args[0][0][1])
         self.assertEqual(shown.name, "message.html")
         for words in ("<h1>Nothing to show yet</h1>", "There is no note"):
             self.assertIn(words, shown.read_text(encoding="utf-8"))
+
+    def test_opening_today_asks_git_once(self):
+        store = Store(self.paths.db)
+        start = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        store.open_session(start, start + 600, "Editor", "", "active")
+        store.close()
+        self.paths.config.write_text(json.dumps({"obsidian": {"vault": str(self.home / "Vault")}}))
+        with mock.patch("daypaw.gitwork.for_report", return_value=[]) as git:
+            code, _ = self.run_cmd(cli.cmd_open, date=None, week=False, no_open=True)
+        self.assertEqual((code, git.call_count), (0, 1))
 
     def test_menu_source_has_no_network_or_database_code(self):
         source = (ROOT / "daypaw/menu.swift").read_text(encoding="utf-8")
