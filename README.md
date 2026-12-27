@@ -95,7 +95,8 @@ version replaces it after midnight.
   and window titles. The first run also sends the finished days already in the vault.
 - **Not sent:** today's note until you run `daypaw summarize`, anything under `## My notes`, and files
   DayPaw didn't write.
-- A note you edit or delete in Accivelle is left alone from then on.
+- A note you edit or delete in Accivelle is left alone from then on. An empty note
+  that was already there for a day is filled in.
 - Adding an exclusion later doesn't change notes already sent.
 - The sign-in key is kept in the macOS Keychain. Accivelle has no write-only
   access, so the key could read other notes; DayPaw only asks for its own.
