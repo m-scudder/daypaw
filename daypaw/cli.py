@@ -240,6 +240,55 @@ def _save_summary(cfg, store, paths: Paths, day, model: str, text: str) -> bool:
     return bool(status)
 
 
+def cmd_week(args, paths: Paths) -> int:
+    """The week containing yesterday, so on a Monday it is the week that just ended."""
+    from .llm import find_ollama
+    from .obsidian import VaultError, write_summary
+    from .summary import PLAIN, SYSTEM, for_terminal
+    from .weekly import export_week, monday, plan_week, week_label, week_path
+
+    if args.dry_run:
+        netguard.install(netguard.OFFLINE, _git_allow())
+    else:
+        netguard.install(netguard.LOOPBACK, [p for p in [find_ollama()] if p] + _git_allow())
+    from .llm import summarize
+
+    store, cfg = _open_report_inputs(paths)
+    first = monday(_parse_day(args.date or "yesterday"))
+    if args.last:
+        first = monday(date.today()) - timedelta(days=7)
+    plan = plan_week(store, cfg, first, git_cache=paths.root / "repos.json",
+                     include_titles=bool(cfg.summary.get("include_titles", True)))
+    if plan is None:
+        print(f"Nothing recorded for the week of {week_label(first)}.")
+        return 0
+    if args.dry_run:
+        prompt = plan.prompt()
+        print("What DayPaw writes by itself:\n\n" + for_terminal(plan.render()))
+        print("\nThis exact text would be sent to the local model (nothing is sent in --dry-run):\n\n"
+              f"{SYSTEM}\n\n{prompt}" if prompt else "\nNothing would be sent to the local model.")
+        return 0
+    model, text, error = write_summary(plan, lambda prompt, system: summarize(prompt, system, cfg.summary,
+                                                                              args.model, log=_say))
+    if error is not None:
+        _say(f"Commit messages are shown as they were written: {error}\n")
+    print(f"DayPaw week · {week_label(first)}{'' if model == PLAIN else f' · {model} (local)'}\n")
+    print(for_terminal(text))
+    if args.no_save or not cfg.obsidian.get("enabled", True):
+        return 0
+    try:
+        status = export_week(store, cfg, first, date.today(), force=True, plan=plan, written=(model, text),
+                             log=_file_logger(paths.log))
+    except (VaultError, OSError) as e:
+        _say(f"\nNot saved to Obsidian: {getattr(e, 'strerror', None) or e}")
+        return 1
+    if status:
+        print(f"\nSaved to {week_path(cfg.obsidian, first)}")
+    else:
+        _say("\nNot saved to Obsidian: a note with that name exists that DayPaw didn't write.")
+    return 0
+
+
 def _git_allow() -> list:
     from .gitwork import find_git
 
@@ -258,6 +307,7 @@ def cmd_export(args, paths: Paths) -> int:
     netguard.install(netguard.LOOPBACK, [p for p in [find_ollama()] if p] + _git_allow())
     from .llm import summarize
     from .obsidian import VaultError, export_day, export_days, notes_dir
+    from .weekly import export_weeks
 
     log = _file_logger(paths.log)
     store, cfg = _open_report_inputs(paths)
@@ -277,8 +327,9 @@ def cmd_export(args, paths: Paths) -> int:
             if status is None:
                 print(f"Nothing written for {day.isoformat()} (no active time, or the file isn't DayPaw's).")
         else:
-            export_days(store, cfg, date.today(), summarizer=summarizer, log=log,
-                        git_cache=paths.root / "repos.json")
+            for export in (export_days, export_weeks):
+                export(store, cfg, date.today(), summarizer=summarizer, log=log,
+                       git_cache=paths.root / "repos.json")
     except VaultError as e:
         log(str(e))
         _say(f"daypaw: {e}")
@@ -603,7 +654,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-save", action="store_true", help="print only; don't write it into the Obsidian note")
     s.set_defaults(func=cmd_summarize)
 
-    e = sub.add_parser("export", help="write daily notes to the Obsidian vault (runs every 30 min after install)")
+    w = sub.add_parser("week", help="recap of the week so far (on a Monday: of the week that just ended)")
+    w.add_argument("--last", action="store_true", help="the last finished week")
+    w.add_argument("--date", help="the week containing this day: YYYY-MM-DD")
+    w.add_argument("--model", help="Ollama model name (default: best installed local model)")
+    w.add_argument("--dry-run", action="store_true", help="show exactly what would be sent, send nothing")
+    w.add_argument("--no-save", action="store_true", help="print only; don't write the weekly note")
+    w.set_defaults(func=cmd_week)
+
+    e = sub.add_parser("export", help="write daily and weekly notes to the Obsidian vault (runs every 30 min after install)")
     e.add_argument("--date", help="rewrite one day's note: YYYY-MM-DD, 'today' or 'yesterday'")
     e.add_argument("--model", help="Ollama model name (default: as in config.json)")
     e.add_argument("--no-summary", action="store_true", help="skip the model summary")

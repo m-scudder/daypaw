@@ -193,6 +193,14 @@ class GitTests(unittest.TestCase):
         self.assertEqual(d.seconds, 2400)  # editor window + the repo's pull request page, not Slack
         self.assertEqual(d.uncommitted, [("??", "c.py", 1, 0)])  # old.txt wasn't touched today
 
+    def test_new_folder_counts_on_the_day_its_files_changed(self):
+        deep = self.repo / "roles" / "editor"
+        deep.mkdir(parents=True)
+        (deep / "form.py").write_text("x\n")
+        os.utime(deep / "form.py", (BASE + 3000, BASE + 3000))  # the folders themselves are dated now
+        d = for_report(self.report(), Config(), UTC, repos=[str(self.repo)], with_uncommitted=True)[0]
+        self.assertIn(("??", "roles/editor/form.py", 1, 0), d.uncommitted)
+
     def test_note_and_prompt_include_coding(self):
         r = self.report()
         days = for_report(r, Config(), UTC, repos=[str(self.repo)])

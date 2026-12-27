@@ -12,8 +12,9 @@ daypaw today                 # active time by app and by title (local time)
 daypaw today --date yesterday --all
 daypaw summarize             # the day's summary, saved to its note
 daypaw summarize --dry-run   # the summary without a model, and exactly what a model would get
+daypaw week                  # recap of the week so far, or of last week on a Monday
 daypaw digest                # the day's facts as text, to read or paste anywhere
-daypaw export                # write daily notes to the Obsidian vault (runs every 30 min)
+daypaw export                # write daily and weekly notes to the Obsidian vault (runs every 30 min)
 daypaw export --date yesterday   # rewrite one day's note
 daypaw connect               # copy finished days to Accivelle (approve once)
 daypaw sync / daypaw disconnect  # send now / stop and forget the sign-in
@@ -74,6 +75,19 @@ A local Ollama model only rewords the commit messages. It gets those messages an
 nothing else, not even the project's name. DayPaw checks each sentence and keeps your
 own wording when one adds a number or name, or skips part of the work. Without Ollama
 you get the same summary with the commit messages as you wrote them.
+
+### Weekly recap
+
+Once a week is over, DayPaw writes `Weekly/2026-W52.md` next to the daily notes, for
+Monday to Sunday: what you finished on each project, what is still uncommitted, what
+else you worked on, where the time went, and one line per day linking to its note.
+It is built like the daily summary and also works without Ollama. The first run
+also fills in the last two weeks.
+
+`daypaw week` writes the recap of the week so far. `--last` redoes the last finished
+week, `--date` picks any other, and `--dry-run` and `--no-save` work as for
+`summarize`. "Still open" shows what is uncommitted when the note is written, so
+redoing an old week can change that part. Weekly notes are not copied to Accivelle.
 
 ## Obsidian daily notes
 
