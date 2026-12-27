@@ -34,4 +34,5 @@ class Paths:
         self.log = self.root / "daypaw.log"
         self.status = self.root / "status.json"
         self.accivelle = self.root / "accivelle.json"
+        self.notes = self.root / "notes.json"  # can the background job write the notes?
         self.sync_lock = self.root / "accivelle.lock"

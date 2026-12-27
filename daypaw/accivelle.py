@@ -452,6 +452,8 @@ def _send(notes: Notes, name: str, text: str, before: Optional[dict], tried: lis
 
 def sync(notes: Notes, folder: Path, state_path: Path, log: Callable[[str], None] = lambda m: None) -> dict:
     """Send every note that is ready and new or changed. Progress is saved after each note."""
+    if folder.exists():
+        os.listdir(folder)  # a folder macOS blocks must fail here: glob would just find nothing
     state = load_state(state_path)  # "days" holds the weekly notes too
     days, done, failed = state["days"], {}, None
     for key, text in finished_notes(folder):

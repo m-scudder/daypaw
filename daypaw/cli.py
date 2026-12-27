@@ -317,11 +317,18 @@ def cmd_export(args, paths: Paths) -> int:
     if not cfg.obsidian.get("enabled", True):
         print('Daily notes are turned off ("obsidian": {"enabled": false} in config.json).')
         return 0
+    from .service import is_export_job
+
+    notes, in_background = notes_dir(cfg.obsidian), is_export_job()
     summarizer = None
     if not args.no_summary and installed(cfg.summary):
         def summarizer(prompt, system):
             return summarize(prompt, system, cfg.summary, args.model, log=log)
     try:
+        if notes.exists():
+            os.listdir(notes)  # fails here if macOS blocks the folder
+        if in_background:
+            _save_notes_state(paths, False)
         if args.date:
             day = _parse_day(args.date)
             status = export_day(store, cfg, day, summarizer=summarizer,
@@ -337,8 +344,10 @@ def cmd_export(args, paths: Paths) -> int:
         log(str(e))
         _say(f"daypaw: {e}")
         return 1
-    except PermissionError:
-        msg = (f"macOS blocked access to {notes_dir(cfg.obsidian)}. Allow this app (Terminal, or "
+    except PermissionError as e:
+        if in_background and e.errno:  # none when DayPaw's own guard refused something
+            _save_notes_state(paths, True)
+        msg = (f"macOS blocked access to {notes}. Allow this app (Terminal, or "
                "Python for the background job) under System Settings > Privacy & Security > "
                "Files and Folders or Full Disk Access.")
         log(msg)
@@ -347,6 +356,21 @@ def cmd_export(args, paths: Paths) -> int:
     if sys.stdout.isatty():
         print(f"Daily notes are in {notes_dir(cfg.obsidian)}")
     return 0
+
+
+def _save_notes_state(paths: Paths, blocked: bool) -> None:
+    try:
+        paths.notes.write_text(json.dumps({"checked": int(time.time()), "blocked": blocked}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _notes_state(paths: Paths) -> dict:
+    try:
+        state = json.loads(paths.notes.read_text(encoding="utf-8"))
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def _accivelle(addresses):
@@ -375,7 +399,12 @@ def cmd_connect(args, paths: Paths) -> int:
     state["problem"], state["needs_you"] = None, False
     state["connected"] = True
     save_state(paths.accivelle, state)
-    start_sync(paths.root)
+    try:
+        start_sync(paths.root)
+    except RuntimeError as e:
+        _forget_accivelle(paths)
+        _say(f"daypaw: {e}")
+        return 1
     print("Connected. Finished days are copied to Accivelle now, and every 30 minutes from here on.")
     return 0
 
@@ -435,12 +464,22 @@ def cmd_sync(args, paths: Paths) -> int:
     return 0
 
 
+def _forget_accivelle(paths: Paths) -> None:
+    """Without its background job, this Mac isn't connected any more."""
+    from .accivelle import load_state, save_state
+
+    state = load_state(paths.accivelle)
+    if state.get("connected"):
+        save_state(paths.accivelle, {**state, "connected": False, "problem": None, "needs_you": False})
+
+
 def _accivelle_status(paths: Paths) -> str:
+    """'' unless connected: most people have never heard of Accivelle."""
     from .accivelle import LEFT_ALONE, SENT, load_state
 
     state = load_state(paths.accivelle)
     if not state.get("connected"):
-        return "not connected (run: daypaw connect)"
+        return ""
     results = [d.get("result") for d in state["days"].values()]
     text = f"connected, {results.count(SENT)} notes sent"
     if results.count(LEFT_ALONE):
@@ -523,6 +562,9 @@ def cmd_status(args, paths: Paths) -> int:
                 print(f"               synced off this Mac ({problem}); allowed in config.json")
             else:
                 print(f"Notes:         {notes_dir(ob)}" + (f"  REFUSED: {problem}" if problem else sched))
+            if _notes_state(paths).get("blocked"):
+                print("               BLOCKED: macOS doesn't let Python open this folder, so no notes are "
+                      "written. Run: daypaw setup")
     except Exception:
         pass
     try:
@@ -550,9 +592,11 @@ def cmd_status(args, paths: Paths) -> int:
                       f"({why_text.get(g['reason'], g['reason'])})")
     except (OSError, ValueError):
         print("Last tick:     none yet")
-    print(f"Accivelle:     {_accivelle_status(paths)}")
-    print("Network:       recorder and reports: none. Summaries: Ollama on 127.0.0.1 only. "
-          f"Accivelle sync: {netguard.ACCIVELLE_HOST} only")
+    accivelle = _accivelle_status(paths)
+    if accivelle:
+        print(f"Accivelle:     {accivelle}")
+    print("Network:       recorder and reports: none. Summaries: Ollama on 127.0.0.1 only"
+          + (f". Accivelle sync: {netguard.ACCIVELLE_HOST} only" if accivelle else ""))
     return 0
 
 
@@ -598,6 +642,8 @@ def cmd_install(args, paths: Paths) -> int:
 
     if sys.platform == "darwin":
         netguard.install(netguard.OFFLINE, [service.LAUNCHCTL])
+        if not service.mac_plist_path(service.SYNC_LABEL).exists():
+            _forget_accivelle(paths)
         notes = service.install_mac(paths.root)
     elif sys.platform == "win32":
         netguard.install(netguard.OFFLINE, [service.windows_pythonw()])
@@ -642,6 +688,8 @@ def cmd_setup(args, paths: Paths) -> int:
             print("DayPaw is installed but paused. Run `daypaw resume` to start recording.")
             return 0
         if status and status.get("last_result") == "recorded" and not problems:
+            if not _notes_allowed(paths, deadline):
+                break
             print("\nDayPaw is recording. See your day with `daypaw open`. Each day's note is kept in:")
             print(f"  {_notes_folder(paths)}")
             return 0
@@ -661,9 +709,45 @@ def cmd_setup(args, paths: Paths) -> int:
                 told = code
                 print("\n" + problem_help(code), flush=True)
         time.sleep(1)
-    print("\nNot finished yet. DayPaw records app names meanwhile. Run `daypaw setup` to continue,")
+    print("\nNot finished yet. DayPaw keeps recording what it can meanwhile. Run `daypaw setup` to continue,")
     print("or `daypaw status` to see what is missing.")
     return 1
+
+
+def _notes_allowed(paths: Paths, deadline: float) -> bool:
+    """Can the background job open the notes folder? iCloud Drive, Documents and Desktop need permission."""
+    from . import service
+    from .adapters.base import permission_target
+    import subprocess
+
+    def blocked() -> bool:
+        asked = int(time.time())
+        service.export_now()
+        limit = min(deadline, time.monotonic() + 15)
+        while time.monotonic() < limit:
+            state = _notes_state(paths)
+            if state.get("checked", 0) >= asked:
+                return bool(state.get("blocked"))
+            time.sleep(0.5)
+        return False  # still busy with an earlier run; `daypaw status` tells later
+
+    if not blocked():
+        return True
+    target = permission_target()
+    subprocess.run(["/usr/bin/open", "-R", target])
+    subprocess.run(["/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"])
+    print("\nOne step for you: macOS doesn't let Python open your notes folder:")
+    print(f"  {_notes_folder(paths)}")
+    print("Two windows opened. Drag the Python app from Finder into the Full Disk Access list and")
+    print("switch it on. (Or click +, press Cmd+Shift+G and paste this:")
+    print(f"  {target} )")
+    print("To avoid this permission, keep the notes in your home folder: daypaw vault \"~/DayPaw Vault\"")
+    print("Waiting for it…", flush=True)
+    while time.monotonic() < deadline:
+        time.sleep(3)
+        if not blocked():
+            return True
+    return False
 
 
 def _notes_folder(paths: Paths) -> Path:
@@ -766,6 +850,8 @@ def cmd_vault(args, paths: Paths) -> int:
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     os.replace(tmp, paths.config)
     print(f"Notes now go to {notes_dir(cfg.obsidian)}. Older notes stay where they are.")
+    if sys.platform == "darwin":
+        print("Run `daypaw setup` to check that DayPaw may write there.")
     return 0
 
 
@@ -774,6 +860,7 @@ def cmd_uninstall(args, paths: Paths) -> int:
 
     if sys.platform == "darwin":
         netguard.install(netguard.OFFLINE, [service.LAUNCHCTL])
+        _forget_accivelle(paths)  # first: uninstalling removes this program's own files
         notes = service.uninstall_mac()
     elif sys.platform == "win32":
         netguard.install(netguard.OFFLINE)
@@ -790,7 +877,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="daypaw", description="Private activity logger.")
     p.add_argument("--data-dir", help="folder for the database, config.json and pause file")
     p.add_argument("--version", action="version", version=f"DayPaw {__version__}")
-    sub = p.add_subparsers(dest="command", required=True)
+    sub = p.add_subparsers(dest="command", required=True, metavar="command")
 
     r = sub.add_parser("run", help="record activity every 5 seconds (foreground)")
     r.add_argument("--interval", type=float, default=5.0, help=argparse.SUPPRESS)
@@ -829,9 +916,10 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--no-summary", action="store_true", help="skip the model summary")
     e.set_defaults(func=cmd_export)
 
-    sub.add_parser("connect", help="macOS: copy finished days to Accivelle (approve once in the browser)").set_defaults(func=cmd_connect)
-    sub.add_parser("sync", help="send finished days to Accivelle now (runs every 30 min once connected)").set_defaults(func=cmd_sync)
-    sub.add_parser("disconnect", help="stop sending to Accivelle and forget the sign-in").set_defaults(func=cmd_disconnect)
+    # Accivelle: for its own users, so these work but aren't listed. See the README.
+    sub.add_parser("connect").set_defaults(func=cmd_connect)
+    sub.add_parser("sync").set_defaults(func=cmd_sync)
+    sub.add_parser("disconnect").set_defaults(func=cmd_disconnect)
     c = sub.add_parser("cat", help="macOS: a small cat that visits your screen when something is logged")
     c.add_argument("action", choices=["on", "off", "now", "demo"], help="demo shows every mood")
     c.add_argument("--stretch", type=float, default=90,

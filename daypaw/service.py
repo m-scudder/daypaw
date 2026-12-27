@@ -143,6 +143,15 @@ def sync_now() -> bool:
     return _launchctl("kickstart", f"gui/{os.getuid()}/{SYNC_LABEL}").returncode == 0
 
 
+def export_now() -> bool:
+    return _launchctl("kickstart", f"gui/{os.getuid()}/{EXPORT_LABEL}").returncode == 0
+
+
+def is_export_job() -> bool:
+    """True in the scheduled job, which macOS gives other folder permissions than a Terminal."""
+    return os.environ.get("XPC_SERVICE_NAME", "").endswith("daypaw.export")
+
+
 def stop_sync() -> list[str]:
     return _unload_agent(SYNC_LABEL)
 
