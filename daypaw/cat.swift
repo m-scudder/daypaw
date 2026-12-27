@@ -1,13 +1,17 @@
-// The DayPaw cat. It lives at the bottom right of the screen and visits when:
+// The DayPaw cat. It lives in the notch, with its tail hanging out, or at the bottom right of a
+// screen without one, and visits when:
 //   something new is logged   it waves
 //   you worked too long       it stretches
 //   you are idle or paused    it naps until you are back (not during films and calls)
 //   something is broken       it looks worried and says what
 // It reads only counters, times and problem flags from DayPaw's status files, never the activity itself.
-// It never takes focus or clicks, so it can't be logged as the active app. No network code.
+// Point at the notch and it opens: how DayPaw is doing, Open Today and Pause.
+// It never takes focus, so it can't be logged as the active app. No network code.
 //
 // cat --status <status.json> --sync <accivelle.json> --every <s> --stretch <s>     run in the background
+//     --labels <com.daypaw>   the prefix of DayPaw's background jobs     --corner   stay out of the notch
 // cat --snapshot <file.png>                       draw a contact sheet and quit (for checking the art)
+// cat --snapshot-notch <file.png>                 the same for the notch
 import AppKit
 import IOKit.pwr_mgt
 
@@ -386,6 +390,287 @@ final class CatView: NSView {
     }
 }
 
+// -- the notch -------------------------------------------------------------------------------
+
+/// What the opened notch says and offers.
+struct Report {
+    var line = "Recording", detail: String?, act: Act?, buttons: [(title: String, press: () -> Void)] = []
+}
+
+final class Pill: NSButton {
+    var press: () -> Void = {}, lit = false
+    init() { super.init(frame: .zero); isBordered = false; target = self; action = #selector(go) }
+    required init?(coder: NSCoder) { nil }
+    @objc private func go() { press() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }  // the panel is never the active window
+    override func draw(_ dirty: NSRect) {
+        NSColor.white.withAlphaComponent(isHighlighted ? 0.4 : lit ? 0.28 : 0.16).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+        words(title, 11.5, .medium, .white, middle: bounds.midX, y: bounds.midY - 7, room: bounds.width - 10)
+    }
+}
+
+/// One centred line, made smaller if it has to be.
+func words(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor, middle: CGFloat, y: CGFloat, room: CGFloat) {
+    var size = size
+    func made() -> NSAttributedString { NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color]) }
+    while size > 8, made().size().width > room { size -= 0.5 }
+    let line = made(); line.draw(at: p(middle - line.size().width / 2, y))
+}
+
+/// Draws the notch grown downwards, never sideways, so the menu bar stays free. Its top edge is the screen's.
+final class NotchView: NSView {
+    enum Show: Equatable { case rest, visit(Mood), open }
+    let bar: CGFloat, still: Bool, pills = [Pill(), Pill()]
+    static let reach: CGFloat = 146                  // how far down it opens
+    private(set) var show = Show.rest, h: CGFloat, since = 0.0
+    private var drawn = Show.rest                    // what to draw while closing
+    private var v: CGFloat = 0, fade: CGFloat = 0, out: CGFloat = 0, t = 0.0, flick = -10.0
+    private var puss = Puss(at: 0)
+    var napping = false, tailOut = true
+    var report = Report() { didSet { if show == .open { offer() } } }
+
+    init(notch: NSSize, still: Bool) {
+        bar = notch.height; h = notch.height; self.still = still
+        super.init(frame: NSRect(x: 0, y: 0, width: max(notch.width, 180), height: notch.height + NotchView.reach))
+        for b in pills { b.isHidden = true; addSubview(b) }
+    }
+    required init?(coder: NSCoder) { nil }
+
+    func set(_ new: Show) {
+        guard new != show else { return }
+        show = new; since = t
+        if new != .rest { drawn = new; puss = Puss(at: 0); puss.hold(.sit) }
+        if new == .open { offer() }
+    }
+    func wag() { if !still { flick = t } }
+    var age: Double { t - since }
+    /// Black below the notch, as far as it goes now.
+    var island: NSRect { NSRect(x: 0, y: bounds.height - h, width: bounds.width, height: h) }
+
+    private func tall(_ s: Show) -> CGFloat {
+        switch s {
+        case .rest: bar
+        case .visit(.logged), .visit(.nap): bar + 50
+        case .visit(.stretch): bar + 106
+        case .visit(.worried): bar + 112
+        case .open: bar + NotchView.reach
+        }
+    }
+    private func offer() {
+        for (i, b) in pills.enumerated() {
+            b.isHidden = i >= report.buttons.count
+            if !b.isHidden { b.title = report.buttons[i].title; b.press = report.buttons[i].press; b.needsDisplay = true }
+        }
+    }
+
+    private var tailGoal: CGFloat { tailOut && show == .rest ? 1 : 0 }
+    private var settled: Bool { abs(h - tall(show)) < 0.3 && abs(v) < 2 && abs(out - tailGoal) < 0.01 && (!still || fade == (show == .rest ? 0 : 1)) }
+    /// Frames a second it needs now; 0 when nothing moves.
+    var pace: Double {
+        if !settled || t - flick < 2.6 { return 60 }
+        if show != .rest { return 30 }
+        return napping && !still && tailOut ? 8 : 0
+    }
+
+    func advance(_ seconds: Double) {
+        var left = min(seconds, 0.5)
+        while left > 0.0001 { let dt = min(1 / 60, left); left -= dt; step(CGFloat(dt)) }
+    }
+    private func step(_ dt: CGFloat) {
+        t += Double(dt)
+        let goal = tall(show)
+        if still {
+            fade = cl(fade + (show == .rest ? -dt : dt) / 0.25)
+            h = show == .rest && fade > 0 ? h : goal; v = 0; out = tailGoal
+        } else {
+            v += ((goal - h) * 230 - v * 25) * dt; h = max(bar, h + v * dt)
+            if abs(goal - h) < 0.2, abs(v) < 2 { h = goal; v = 0 }
+            out += (tailGoal - out) * (1 - exp(-dt * 7))
+        }
+        if show == .rest, h == bar { drawn = .rest; pills.forEach { $0.isHidden = true } }
+        guard drawn != .rest else { return }
+        switch drawn {
+        case .visit(.logged): puss.act = age > 0.2 && age < 3 ? .wave : nil
+        case .visit(.stretch): puss.act = age > 0.8 && age < 5.6 ? .stretch : nil
+        case .visit(.worried): puss.act = .worry; puss.look = CGFloat(sin(age * 1.8))
+        case .open: puss.act = report.act
+        default: puss.act = nil
+        }
+        if still { puss.hold([.wave: .wave, .stretch: .stretch, .worry: .worry, .sleep: .sleep][puss.act] ?? .sit) } else { puss.move(dt) }
+    }
+    /// The eyes follow the pointer.
+    func watch(_ point: NSPoint) {
+        guard show == .open else { return }
+        if puss.act == nil { puss.look = cl((bounds.midX - point.x) / 90, -1, 1) }
+        for b in pills { let on = b.frame.contains(point); if on != b.lit { b.lit = on; b.needsDisplay = true } }
+    }
+
+    override func draw(_ dirty: NSRect) {
+        guard let c = NSGraphicsContext.current?.cgContext else { return }
+        let edge = bounds.height - bar
+        if out > 0.01 { tail(c, edge) }
+        guard drawn != .rest else { return }
+        c.saveGState(); defer { c.restoreGState() }
+        if still { c.setAlpha(fade) }
+        // Square at the top, where it meets the notch.
+        let box = island, r: CGFloat = mix(9, 20, cl((h - bar) / 50))
+        let shape = CGMutablePath(); shape.move(to: p(box.minX, box.maxY)); shape.addLine(to: p(box.maxX, box.maxY))
+        shape.addArc(tangent1End: p(box.maxX, box.minY), tangent2End: p(box.midX, box.minY), radius: r)
+        shape.addArc(tangent1End: p(box.minX, box.minY), tangent2End: p(box.minX, box.midY), radius: r); shape.closeSubpath()
+        c.addPath(shape); c.setFillColor(rgb(0)); c.fillPath()
+        c.addPath(shape); c.clip()
+        let seen = still ? 1 : ss(0.3, 0.9, (h - bar) / (tall(drawn) - bar)), white = NSColor.white, soft = NSColor.white.withAlphaComponent(0.65)
+        for b in pills { b.alphaValue = still ? fade : seen }
+        c.setAlpha(seen * (still ? fade : 1)); c.beginTransparencyLayer(auxiliaryInfo: nil); defer { c.endTransparencyLayer() }
+        c.clip(to: NSRect(x: 0, y: 0, width: bounds.width, height: edge))  // nothing can show behind the notch itself
+        let mid = bounds.midX, room = bounds.width - 20
+        func cat(_ x: CGFloat, _ ground: CGFloat, _ size: CGFloat) {
+            c.saveGState(); c.translateBy(x: x, y: box.minY + ground); c.scaleBy(x: size, y: -size); puss.draw(); c.restoreGState()
+        }
+        switch drawn {
+        case .visit(.stretch):
+            cat(mid + 2, 34, 0.56); words("Time to stretch!", 13, .semibold, white, middle: mid, y: box.minY + 11, room: room)
+        case .visit(.worried(let what)):
+            cat(mid + 2, 48, 0.6); words(what, 13, .semibold, white, middle: mid, y: box.minY + 25, room: room)
+            words("Run: daypaw status", 11, .medium, soft, middle: mid, y: box.minY + 9, room: room)
+        case .open:
+            cat(mid + (report.act == .sleep ? 0 : -4), 80, 0.6)
+            words(report.line, 13, .semibold, white, middle: mid, y: box.minY + (report.detail == nil ? 50 : 57), room: room)
+            if let d = report.detail { words(d, 11, .medium, soft, middle: mid, y: box.minY + 42, room: room) }
+            let shown = pills.filter { !$0.isHidden }, gap: CGFloat = 6, wide = (bounds.width - 20 - gap * CGFloat(shown.count - 1)) / CGFloat(max(1, shown.count))
+            for (i, b) in shown.enumerated() { b.frame = NSRect(x: 10 + CGFloat(i) * (wide + gap), y: box.minY + 10, width: wide, height: 24) }
+        default:
+            cat(mid + 40, 5, 0.42); words("Logged", 13, .semibold, white, middle: mid - 38, y: box.minY + 14, room: 80)
+        }
+    }
+
+    /// The tail hangs out below the notch. It flicks now and then, and is quiet during a nap.
+    private func tail(_ c: CGContext, _ edge: CGFloat) {
+        c.saveGState(); defer { c.restoreGState() }
+        c.clip(to: NSRect(x: 0, y: 0, width: bounds.width, height: edge))
+        let a = t - flick, sway = a < 2.6 ? CGFloat(sin(a * 7) * sin(a / 2.6 * .pi)) : 0, n = 9
+        var pts = [p(bounds.width * 0.72, edge + 5 + (1 - out) * 30)], turn: CGFloat = -90
+        for i in 0..<n {
+            let k = CGFloat(i) / CGFloat(n - 1)
+            turn += mix(-3, 17, k) + sway * 9 * k
+            let q = pts[i]; pts.append(p(q.x + cos(rad(turn)) * 2.9, q.y + sin(rad(turn)) * 2.9))
+        }
+        func r(_ i: Int) -> CGFloat { mix(3.7, 2.9, CGFloat(i) / CGFloat(n)) }
+        func piece(_ from: Int, _ to: Int, _ extra: CGFloat, _ color: CGColor) {
+            let q = CGMutablePath(); for i in from..<to { q.limb(pts[i], r(i) + extra, pts[i + 1], r(i + 1) + extra) }
+            c.addPath(q); c.setFillColor(color); c.fillPath()
+        }
+        piece(0, n, 0.9, rgb(0x2B160D, 0.55)); piece(0, n, 0, fur); piece(3, 4, 0, dark); piece(7, n, 0, dark)
+        if napping, !still { c.translateBy(x: bounds.width * 0.72 - 116, y: edge - 46); c.scaleBy(x: 0.6, y: 0.6); snores(t, out) }
+    }
+}
+
+/// Lies exactly over the notch, where there is nothing else to click, and notices the pointer.
+final class Doorbell: NSView {
+    var ring: (Bool) -> Void = { _ in }
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { ring(false) }
+    override func mouseDown(with event: NSEvent) { ring(true) }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func draw(_ dirty: NSRect) { NSColor.black.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 0).offsetBy(dx: 0, dy: 1), xRadius: 12, yRadius: 12).fill() }
+}
+
+func glass(_ view: NSView) -> NSPanel {
+    let w = NSPanel(contentRect: view.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    w.isOpaque = false; w.backgroundColor = .clear; w.hasShadow = false
+    w.level = .statusBar; w.hidesOnDeactivate = false; w.isReleasedWhenClosed = false
+    w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    w.sharingType = .none  // asks screen sharing and screenshots to leave the cat out
+    w.contentView = view
+    return w
+}
+
+/// The notch of the built-in screen, if it has one.
+func notchPlace(_ s: NSScreen) -> NSRect? {
+    guard s.safeAreaInsets.top > 0, let l = s.auxiliaryTopLeftArea, let r = s.auxiliaryTopRightArea, r.minX > l.maxX else { return nil }
+    return NSRect(x: l.maxX, y: s.frame.maxY - s.safeAreaInsets.top, width: r.minX - l.maxX, height: s.safeAreaInsets.top)
+}
+
+final class Notch {
+    let place: NSRect, view: NotchView, panel: NSPanel, door: NSPanel, ask: () -> Report, left: () -> Void
+    private var frames: Timer?, last = 0.0, outside = 0.0, keep = 0.0, stay = 0.0, waiting = false
+    private var now: Double { ProcessInfo.processInfo.systemUptime }
+
+    /// `ask` is what to say when it opens; `left` is called when a visit is over.
+    init(_ place: NSRect, ask: @escaping () -> Report, left: @escaping () -> Void) {
+        self.place = place; self.ask = ask; self.left = left
+        view = NotchView(notch: place.size, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let bell = Doorbell(frame: NSRect(origin: .zero, size: place.size))
+        panel = glass(view); door = glass(bell)
+        panel.ignoresMouseEvents = true  // until it opens
+        panel.setFrame(NSRect(x: place.midX - view.frame.width / 2, y: place.maxY - view.frame.height, width: view.frame.width, height: view.frame.height), display: false)
+        door.setFrame(place, display: false)
+        bell.ring = { [weak self] clicked in clicked ? self?.open() : self?.maybe() }
+        panel.orderFrontRegardless(); door.orderFrontRegardless(); kick()
+    }
+    func close() { rest(); panel.orderOut(nil); door.orderOut(nil) }
+
+    var mood: Mood? { if case .visit(let m) = view.show { return m }; return view.napping ? .nap : nil }
+    var isOpen: Bool { view.show == .open }
+
+    func visit(_ mood: Mood) {
+        if mood == .nap { view.napping = true } else { stay = mood == .logged ? 4.2 : mood.stay ?? 8; view.set(.visit(mood)) }
+        kick()
+    }
+    func wake() { view.napping = false; view.wag(); kick() }
+    func tail(_ out: Bool) { if view.tailOut != out { view.tailOut = out; kick() } }
+    func wag() { view.wag(); kick() }
+
+    /// The pointer often passes by, so wait a moment.
+    private func maybe() {
+        guard !waiting, !isOpen else { return }
+        waiting = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self else { return }
+            waiting = false
+            if place.insetBy(dx: -1, dy: -1).contains(NSEvent.mouseLocation) { open() }
+        }
+    }
+    func open(for seconds: Double = 0) {
+        guard !isOpen else { return }
+        view.report = ask(); keep = now + seconds; outside = 0
+        print("open"); fflush(stdout)
+        view.set(.open); panel.ignoresMouseEvents = false; kick()
+    }
+    func refresh() { if isOpen { view.report = ask(); view.needsDisplay = true } }
+    func shut() {
+        guard view.show != .rest else { return }
+        panel.ignoresMouseEvents = true; view.set(.rest); kick(); left()
+        print("shut"); fflush(stdout)
+    }
+
+    func rest() { frames?.invalidate(); frames = nil }
+    func kick() {
+        frames?.invalidate(); frames = nil
+        view.needsDisplay = true
+        let pace = view.pace
+        guard pace > 0 else { return }
+        last = now
+        let timer = Timer(timeInterval: 1 / pace, repeats: true) { [weak self] _ in self?.frame(pace) }
+        frames = timer; RunLoop.main.add(timer, forMode: .common)
+    }
+    private func frame(_ pace: Double) {
+        let n = now; view.advance(n - last); last = n; view.needsDisplay = true
+        if isOpen {
+            let mouse = NSEvent.mouseLocation
+            view.watch(p(mouse.x - panel.frame.minX, mouse.y - panel.frame.minY))
+            let on = view.island.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY).insetBy(dx: -8, dy: -8).contains(mouse)
+            outside = on ? 0 : outside + 1 / pace
+            if outside > 0.4, n > keep { shut() }
+        } else if case .visit = view.show, view.age > stay { shut() }
+        if pace != view.pace { kick() }
+    }
+}
+
 func readJSON(_ url: URL) -> [String: Any]? {
     (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
 }
@@ -398,14 +683,11 @@ func displayHeldAwake() -> Bool {
 
 final class Cat: NSObject, NSApplicationDelegate {
     let status: URL, sync: URL?, every: Double, stretchAfter: Double, patience: Double, again = 3600.0
+    let labels: String, corner: Bool
+    var notch: Notch?, showOpen = false, wagged = 0.0
     var view = CatView(.logged, still: false)
     lazy var panel: NSPanel = {
-        let w = NSPanel(contentRect: view.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        w.isOpaque = false; w.backgroundColor = .clear; w.hasShadow = false; w.ignoresMouseEvents = true
-        w.level = .statusBar; w.hidesOnDeactivate = false; w.isReleasedWhenClosed = false
-        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        w.sharingType = .none  // asks screen sharing and screenshots to leave the cat out
-        w.contentView = view
+        let w = glass(view); w.ignoresMouseEvents = true
         return w
     }()
     var frames: Timer?, started = 0.0, signals: [DispatchSourceSignal] = [], demo: [Mood] = [], demoNap = false
@@ -413,7 +695,8 @@ final class Cat: NSObject, NSApplicationDelegate {
     var stretchOf = 0.0, stretchAt = 0.0                                    // which working stretch, and when it was last mentioned
     var trouble: (what: String, since: Double, told: Double)?
 
-    init(status: URL, sync: URL?, every: Double, stretchAfter: Double, patience: Double) {
+    init(status: URL, sync: URL?, every: Double, stretchAfter: Double, patience: Double, labels: String, corner: Bool) {
+        self.labels = labels; self.corner = corner
         self.status = status; self.sync = sync; self.every = every; self.stretchAfter = stretchAfter; self.patience = patience
     }
     let binary = CommandLine.arguments[0]
@@ -424,20 +707,69 @@ final class Cat: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         _ = born
+        findNotch()
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.findNotch() }
         on(SIGUSR1) { $0.visit(.logged) }                                    // daypaw cat now
-        on(SIGUSR2) { $0.demo = [.logged, .stretch, .nap, .worried("Not recording")]; $0.next() }  // daypaw cat demo
+        on(SIGUSR2) { $0.demo = [.logged, .stretch, .nap, .worried("Not recording")]; $0.showOpen = $0.notch != nil; $0.next() }  // daypaw cat demo
         let poll = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.look() }
         poll.tolerance = 0.5; RunLoop.main.add(poll, forMode: .common)
         let screens = NSWorkspace.shared.notificationCenter
-        screens.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.frames?.invalidate(); self?.frames = nil }
-        screens.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in if let self, panel.isVisible { animate() } }
-        look(); if !panel.isVisible { visit(.logged) }  // says hello when it starts
+        screens.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.frames?.invalidate(); self?.frames = nil; self?.notch?.rest() }
+        screens.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in if let self { if panel.isVisible { animate() }; notch?.kick() } }
+        look(); if !busy { visit(.logged) }  // says hello when it starts
     }
     func on(_ number: Int32, _ act: @escaping (Cat) -> Void) {
         Foundation.signal(number, SIG_IGN)
         let s = DispatchSource.makeSignalSource(signal: number, queue: .main)
         s.setEventHandler { [weak self] in if let self { act(self) } }
         s.resume(); signals.append(s)
+    }
+
+    /// Screens come and go, and the lid closes.
+    func findNotch() {
+        let place = corner ? nil : NSScreen.screens.lazy.compactMap(notchPlace).first
+        if place == notch?.place { return }
+        notch?.close()
+        notch = place.map { Notch($0, ask: { [weak self] in self?.report() ?? Report() }, left: { [weak self] in DispatchQueue.main.async { self?.next() } }) }
+    }
+    /// Who is here now, in the corner or in the notch.
+    var visiting: Mood? { panel.isVisible ? view.mood : notch?.mood }
+    var busy: Bool { visiting != nil || notch?.isOpen == true }
+
+    // What the opened notch shows. The pause file is DayPaw's own: empty, or the time the pause ends.
+    var data: URL { status.deletingLastPathComponent() }
+    func report() -> Report {
+        let s = readJSON(status) ?? [:], pause = data.appendingPathComponent("pause"), setup = data.appendingPathComponent("setup.command")
+        var r = Report()
+        let day = DateFormatter(); day.locale = Locale(identifier: "en_US_POSIX"); day.dateFormat = "yyyy-MM-dd"
+        if let a = s["active_today"] as? Int, a >= 60, s["active_day"] as? String == day.string(from: Date()) {
+            r.detail = (a < 3600 ? "\(a / 60)m" : "\(a / 3600)h \(String(format: "%02d", a % 3600 / 60))m") + " active today"
+        }
+        r.buttons = [("Open Today", { [weak self] in self?.openToday() })]
+        if let what = problem(s) {
+            r.line = what; r.act = .worry
+            if FileManager.default.fileExists(atPath: setup.path), ["Not recording", "Can't see your windows", "Permission missing"].contains(what) {
+                r.buttons.append(("Fix This…", { [weak self] in NSWorkspace.shared.open(setup); self?.notch?.shut() }))
+            } else { r.detail = "Run: daypaw status" }
+        } else if FileManager.default.fileExists(atPath: pause.path) {
+            r.line = "Paused"; r.act = .sleep
+            if let text = try? String(contentsOf: pause, encoding: .utf8), let until = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                r.line += " until " + DateFormatter.localizedString(from: Date(timeIntervalSince1970: until), dateStyle: .none, timeStyle: .short)
+            }
+            r.buttons.append(("Resume", { [weak self] in try? FileManager.default.removeItem(at: pause); self?.notch?.refresh() }))
+        } else {
+            r.buttons.append(("Pause 1 Hour", { [weak self] in
+                try? String(Int(Date().timeIntervalSince1970) + 3600).write(to: pause, atomically: true, encoding: .utf8); self?.notch?.refresh()
+            }))
+        }
+        return r
+    }
+    /// The background job shows notes: macOS has allowed it, not the cat, to read their folder.
+    func openToday() {
+        try? "today".write(to: data.appendingPathComponent("open.txt"), atomically: true, encoding: .utf8)
+        let job = Process(); job.executableURL = URL(fileURLWithPath: "/bin/launchctl"); job.arguments = ["kickstart", "gui/\(getuid())/\(labels).open"]
+        job.standardOutput = FileHandle.nullDevice; job.standardError = FileHandle.nullDevice
+        try? job.run(); notch?.shut()
     }
 
     /// What needs the owner, in a few words, or nil.
@@ -461,11 +793,15 @@ final class Cat: NSObject, NSApplicationDelegate {
         let what = problem(s)
         if what != trouble?.what { trouble = what.map { ($0, now, -.infinity) } }
 
-        if view.mood == .nap, panel.isVisible, !demoNap {
+        if let notch {
+            notch.tail(!displayHeldAwake())  // not over a film
+            if notch.mood == nil, !notch.isOpen, now - wagged > 25 { wagged = now + .random(in: 0...30); notch.wag() }
+        }
+        if visiting == .nap, !demoNap {
             if !asleep || what == "Not recording" || displayHeldAwake() { getUp() }
             return
         }
-        guard !panel.isVisible, demo.isEmpty else { return }
+        guard !busy, demo.isEmpty else { return }
         if let t = trouble, now - t.since >= patience, now - t.told >= again { trouble?.told = now; return visit(.worried(t.what)) }
         if asleep { if !displayHeldAwake() { visit(.nap) }; return }
         if stretchAfter > 0, s["state"] as? String == "active", let since = s["working_since"] as? Double {
@@ -476,18 +812,20 @@ final class Cat: NSObject, NSApplicationDelegate {
     }
 
     func next() {
-        guard !demo.isEmpty, !panel.isVisible else { return }
+        guard !busy else { return }
+        if demo.isEmpty { if showOpen { showOpen = false; notch?.open(for: 6) }; return }
         let mood = demo.removeFirst(); demoNap = mood == .nap
         visit(mood)
         if demoNap { DispatchQueue.main.asyncAfter(deadline: .now() + 9) { [weak self] in self?.demoNap = false; self?.getUp() } }
     }
 
     func visit(_ mood: Mood) {
-        guard !panel.isVisible else { return }
+        guard !busy else { return }
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
         print("visit", mood); fflush(stdout)
         started = now; lastVisit = now
+        if let notch, notchPlace(screen) == notch.place { return notch.visit(mood) }
         view = CatView(mood, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         panel.contentView = view
         panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - size.width, y: screen.visibleFrame.minY))
@@ -496,6 +834,7 @@ final class Cat: NSObject, NSApplicationDelegate {
     }
 
     func getUp() {
+        if notch?.mood == .nap { notch?.wake(); return next() }
         guard view.mood == .nap, view.leave == nil, panel.isVisible else { return }
         view.leave = max(now - started, (view.arrived ?? walk) + 0.5); animate()
     }
@@ -530,15 +869,52 @@ func snapshot(_ file: String) {
     try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: file))
 }
 
+/// The notch on a light and a dark window, at a few moments.
+func snapshotNotch(_ file: String) {
+    let notch = NSSize(width: 185, height: 32), pills: [(String, () -> Void)] = [("Open Today", {}), ("Pause 1 Hour", {})]
+    let shots: [(NotchView.Show, Double, Report, Bool, Bool)] = [
+        (.rest, 1, Report(), false, false), (.rest, 3, Report(), true, false), (.visit(.logged), 1.6, Report(), false, false), (.visit(.stretch), 3, Report(), false, false),
+        (.visit(.worried("Accivelle sync stopped")), 2, Report(), false, false), (.open, 0.1, Report(detail: "3h 12m active today", buttons: pills), false, false),
+        (.open, 2, Report(detail: "3h 12m active today", buttons: pills), false, false),
+        (.open, 3, Report(line: "Paused until 4:05 PM", detail: "3h 12m active today", act: .sleep, buttons: [pills[0], ("Resume", {})]), false, false),
+        (.open, 2, Report(line: "Permission missing", act: .worry, buttons: [pills[0], ("Fix This…", {})]), false, false), (.visit(.logged), 1.6, Report(), false, true)]
+    let cell = NSSize(width: 230, height: 190), cols = 5, rows = (shots.count + 4) / 5, s: CGFloat = 2
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(cell.width * s) * cols, pixelsHigh: Int(cell.height * s) * rows, bitsPerSample: 8, samplesPerPixel: 4,
+                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    let sheet = NSGraphicsContext(bitmapImageRep: rep)!; sheet.cgContext.scaleBy(x: s, y: s)
+    for (i, shot) in shots.enumerated() {
+        let view = NotchView(notch: notch, still: shot.4); view.report = shot.2; view.napping = shot.3
+        for _ in 0..<60 { view.advance(1.0 / 60) }
+        view.set(shot.0); for _ in 0..<Int(shot.1 * 60) { view.advance(1.0 / 60) }
+        view.display()
+        NSGraphicsContext.current = sheet
+        let at = NSPoint(x: CGFloat(i % cols) * cell.width, y: CGFloat(rows - 1 - i / cols) * cell.height), c = sheet.cgContext
+        NSColor(cgColor: i % 2 == 0 ? rgb(0xE9EEF2) : rgb(0x3A4048))!.setFill(); NSRect(origin: at, size: cell).fill()
+        c.saveGState(); c.translateBy(x: at.x + (cell.width - view.bounds.width) / 2, y: at.y + cell.height - view.bounds.height)
+        NSColor.black.setFill(); NSBezierPath(roundedRect: NSRect(x: 0, y: view.bounds.height - 32, width: 185, height: 50), xRadius: 9, yRadius: 9).fill()
+        view.draw(view.bounds)
+        for b in view.pills where !b.isHidden { c.saveGState(); c.setAlpha(b.alphaValue); c.translateBy(x: b.frame.minX, y: b.frame.minY); b.draw(b.bounds); c.restoreGState() }
+        c.restoreGState()
+    }
+    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: file))
+}
+
 func option(_ name: String) -> String? {
     let a = CommandLine.arguments; guard let i = a.firstIndex(of: name), i + 1 < a.count else { return nil }; return a[i + 1]
 }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 if let file = option("--snapshot") { snapshot(file); exit(0) }
+if let file = option("--snapshot-notch") { snapshotNotch(file); exit(0) }
 guard let status = option("--status") else { print("usage: cat --status <status.json> [--sync <accivelle.json>] [--every <s>] [--stretch <s>]"); exit(2) }
 func seconds(_ name: String, _ normal: Double) -> Double { option(name).flatMap(Double.init) ?? normal }
 let cat = Cat(status: URL(fileURLWithPath: status), sync: option("--sync").map { URL(fileURLWithPath: $0) }, every: seconds("--every", 120),
-              stretchAfter: seconds("--stretch", 5400), patience: seconds("--patience", 60))
+              stretchAfter: seconds("--stretch", 5400), patience: seconds("--patience", 60),
+              labels: option("--labels") ?? "com.daypaw", corner: CommandLine.arguments.contains("--corner"))
+if let title = option("--press") {  // do what that button in the notch does and quit (for tests)
+    let r = cat.report(); print(r.line, r.detail ?? "-", r.buttons.map(\.title))
+    guard let b = r.buttons.first(where: { $0.title == title }) else { print("no such button"); exit(1) }
+    b.press(); exit(0)
+}
 app.delegate = cat
 app.run()

@@ -66,7 +66,7 @@ daypaw week                  # recap of the week so far, or of last week on a Mo
 daypaw digest                # the day's facts as text, to read or paste anywhere
 daypaw export                # write daily and weekly notes (runs every 30 min)
 daypaw export --date yesterday   # rewrite one day's note
-daypaw cat on / off / now / demo  # a small desktop cat with four moods
+daypaw cat on / off / now / demo  # a small cat in the notch, or in the corner
 daypaw menu on / off         # the cat in the menu bar
 daypaw pause / daypaw resume # stop and restart recording
 daypaw pause --for 60        # stop for an hour
@@ -220,20 +220,26 @@ It reads only counts, times and problem flags, never app names or titles, and ha
 
 ## The desktop cat (macOS)
 
-`daypaw cat on` brings the cat from the website to the bottom right of the screen. It has four
-moods; `daypaw cat demo` shows them all.
+`daypaw cat on` brings the cat from the website to your Mac. On a MacBook with a notch it lives
+there, with only its tail hanging out. On any other screen it visits the bottom right corner. It has
+four moods; `daypaw cat demo` shows them all.
+
+Point at the notch and it opens: how DayPaw is doing, today's active time, **Open Today**, and
+**Pause 1 Hour** or **Resume** (or **Fix This…** when something is wrong). It only grows downwards, so
+your menu bar stays free. If you use another notch app, `daypaw cat on --corner` keeps the cat out of it.
 
 | When | What it does |
 |---|---|
-| Something new is logged | Strolls in and waves, at most every 2 minutes (`--every 10` makes it rarer) |
+| Something new is logged | Waves, at most every 2 minutes (`--every 10` makes it rarer) |
 | 90 minutes of work without a 5-minute break | Stretches, then again every hour until you take one (`--stretch 60`, or `0` for never) |
-| You are idle, or DayPaw is paused | Naps until you are back, but not while a film or call keeps the display awake |
+| You are idle, or DayPaw is paused | Naps until you are back (in the notch: a still tail and a few Z's), but not while a film or call keeps the display awake |
 | Something is broken for a minute | Looks worried and says what, then again every hour: not recording, permission missing, broken settings, or Accivelle sync stopped |
 
-- Clicks pass through it and it never takes focus, so it isn't logged itself.
+- It never takes focus, so it isn't logged itself. Clicks pass through it, except in the opened notch.
+- The tail slips away while a film or call keeps the display awake.
 - It uses only counts, times and problem flags from `status.json` and
   `accivelle.json`, never app names or titles.
-- With Reduce Motion on, it fades in and out instead of walking.
+- With Reduce Motion on, it fades in and out instead of moving.
 - It asks macOS to stay out of screenshots and screen sharing, but some apps
   may still show it. Use `daypaw cat off` before presenting.
 - Both cats are built on your Mac from `daypaw/cat.swift` and `daypaw/menu.swift`.

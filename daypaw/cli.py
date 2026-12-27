@@ -509,7 +509,7 @@ def cmd_cat(args, paths: Paths) -> int:
         if args.every < 0 or args.stretch < 0:
             raise SystemExit("daypaw: --every and --stretch must be 0 or more minutes")
         try:
-            service.start_cat(paths, round(args.every * 60), round(args.stretch * 60))
+            service.start_cat(paths, round(args.every * 60), round(args.stretch * 60), args.corner)
         except RuntimeError as e:
             _say(f"daypaw: {e}")
             return 1
@@ -1020,6 +1020,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--stretch", type=float, default=90,
                    help="minutes of work before it suggests a break (default 90, 0 for never)")
     c.add_argument("--every", type=float, default=2, help="least minutes between visits (default 2)")
+    c.add_argument("--corner", action="store_true",
+                   help="with `on`: stay at the bottom right of the screen, not in the notch")
     c.set_defaults(func=cmd_cat)
     m = sub.add_parser("menu", help="macOS: the cat in the menu bar (on after install)")
     m.add_argument("action", choices=["on", "off"])
