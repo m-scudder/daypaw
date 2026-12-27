@@ -11,7 +11,7 @@ from daypaw.config import Config, parse_config
 from daypaw.gitwork import (find_git, for_report, make_runner, match_time, parse_reflog,
                             project_from_remote, RepoDay, cached_repos, discover_repos)
 from daypaw.obsidian import render_note
-from daypaw.report import build_day_report, build_summary_prompt
+from daypaw.report import build_day_report, format_digest
 from daypaw.store import Store
 from daypaw.tracker import Tracker
 from daypaw.web import classify, clean_url
@@ -204,7 +204,7 @@ class GitTests(unittest.TestCase):
         self.assertIn("### Docs, tools and pages", note)
         self.assertIn("**GitHub pull requests** 10m — acme/shop-api \\#4 (10m)", note)
         self.assertNotIn("secret", note)
-        prompt = build_summary_prompt(r, UTC, coding=days)
+        prompt = format_digest(r, UTC, coding=days)
         self.assertIn("Add checkout flow", prompt)
         self.assertNotIn("+2 −0", prompt)  # no line counts for the model to repeat
         self.assertIn("GitHub pull requests", prompt)

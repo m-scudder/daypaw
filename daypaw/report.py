@@ -231,7 +231,7 @@ def web_lines(r: DayReport, include_titles: bool = True, min_seconds: int = 30) 
 
 def format_digest(r: DayReport, tz=None, include_titles: bool = True, max_titles: int = 40,
                   coding=None) -> str:
-    """The day's facts for the model (or for pasting anywhere). Exclusions applied,
+    """The day's facts as text, to read or paste anywhere. Exclusions applied,
     and pages on personal sites left out."""
     personal = [s for s in r.segments if web.is_browser(s[2]) and web.is_personal(s[3], s[4])]
     if personal:
@@ -272,62 +272,6 @@ def format_digest(r: DayReport, tz=None, include_titles: bool = True, max_titles
 
 def web_is_browser(app: str) -> bool:
     return web.is_browser(app)
-
-
-SYSTEM_PROMPT = (
-    "You turn one day of recorded computer activity into a short, factual work update for the "
-    "person who did the work, like a standup note they could paste to their team. "
-    "Every statement must come from the data: commit messages, repository names, document and "
-    "page titles, pipelines, pull requests, issues. Never describe what was done inside an app "
-    "(\"brainstorming\", \"debugging\", \"reviewing\") unless a title or commit says so. "
-    "Write about features and outcomes in plain words for a colleague, without commit prefixes "
-    "like \"feat:\" or \"fix(x):\". Never mention file names, file paths, "
-    "line counts, commit hashes or branch names. No advice, no productivity commentary, no filler."
-)
-
-SUMMARY_TEMPLATE = """**Done**
-- <finished work, one line each>
-
-**In progress**
-- <unfinished work, one line each>
-
-**Also worked on**
-- <document, sheet, slide deck, PR/MR, pipeline, issue or meeting> (<time>)
-
-**Time:** <one line>"""
-
-
-def build_summary_prompt(r: DayReport, tz=None, include_titles: bool = True, coding=None) -> str:
-    missing = ""
-    if include_titles and title_coverage(r) < 20:
-        missing = ("- Window titles are missing for most of the day: add \"(details limited: few "
-                   "window titles recorded)\" to the Time line and don't guess what was done in apps.\n")
-    return (
-        "Here is what DayPaw recorded for my day.\n\n"
-        f"{format_digest(r, tz, include_titles=include_titles, coding=coding)}\n\n"
-        "Write my work update in exactly this format:\n\n"
-        f"{SUMMARY_TEMPLATE}\n\n"
-        "Rules:\n"
-        "- Done: from the CODE commits. Group related commits into one line, start with the "
-        "project name in bold, then what changed in plain words. Skip bulk imports.\n"
-        "- In progress: one line per project with uncommitted changes: project name in bold, "
-        "then the feature or area being worked on, worked out from the file names. Don't list "
-        "the files. A branch name or time in an editor is not proof of unfinished work.\n"
-        "- A merge is not a feature: say what was merged.\n"
-        "- Also worked on: named documents, pages, PRs/MRs, pipelines, issues, boards and "
-        "meetings from BROWSER and OTHER WINDOWS, biggest first, at most 6. Leave out the "
-        "editor files and terminals already covered by Done or In progress. Put everything "
-        "about one project or client on one line, whatever app it was in. Never add times up: a "
-        "line that combines several things has no time.\n"
-        "- Leave out personal activity everywhere, the Time line too: films, music and videos, "
-        "shopping, travel, job searches, leave and HR pages, general web searches.\n"
-        "- Time: active time and the 2-3 work projects or tools that took the most time. If "
-        "little of the day was work, say just that.\n"
-        "- Leave out a part completely (heading too) if it has nothing. At most 5 bullets per "
-        "part, each under 20 words. No other headings, no intro or closing sentence.\n"
-        f"{missing}"
-        "- Under 180 words."
-    )
 
 
 def tidy_summary(text: str) -> str:

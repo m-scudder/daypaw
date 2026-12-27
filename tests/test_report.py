@@ -2,7 +2,7 @@ import unittest
 from datetime import date
 
 from daypaw.config import Config, parse_config
-from daypaw.report import build_day_report, build_summary_prompt, format_digest, format_today, title_coverage
+from daypaw.report import build_day_report, format_digest, format_today, title_coverage
 from daypaw.store import Store
 from daypaw.timeutil import format_duration
 from tests.fakes import KOLKATA, UTC, ts
@@ -61,12 +61,12 @@ class ReportTests(unittest.TestCase):
         self.assertEqual((app, b - a), ("Editor", 3600))
         self.assertGreaterEqual(r.switches, 3)
 
-    def test_prompt_without_titles_has_no_titles(self):
+    def test_digest_without_titles_has_no_titles(self):
         r = build_day_report(seeded_store(), Config(), DAY, UTC)
-        prompt = build_summary_prompt(r, UTC, include_titles=False)
+        prompt = format_digest(r, UTC, include_titles=False)
         self.assertNotIn("report.md", prompt)
         self.assertIn("Editor", prompt)
-        self.assertIn("report.md", build_summary_prompt(r, UTC, include_titles=True))
+        self.assertIn("report.md", format_digest(r, UTC, include_titles=True))
 
     def test_title_coverage(self):
         r = build_day_report(seeded_store(), Config(), DAY, UTC)
@@ -96,16 +96,6 @@ class ReportTests(unittest.TestCase):
         s.open_session(base + 60, base + 600, "Editor", "main.py", "active")
         r = build_day_report(s, Config(), DAY, UTC)
         self.assertEqual([x[2] for x in r.timeline], ["Editor"])
-
-    def test_prompt_asks_for_tasks_only_when_titles_exist(self):
-        r = build_day_report(seeded_store(), Config(), DAY, UTC)
-        self.assertIn("**Done**", build_summary_prompt(r, UTC))
-        self.assertNotIn("Window titles are missing", build_summary_prompt(r, UTC))
-        s = Store(":memory:")
-        base = ts(2026, 3, 2, 9, 0, 0)
-        s.open_session(base, base + 900, "Editor", "", "active")
-        prompt = build_summary_prompt(build_day_report(s, Config(), DAY, UTC), UTC)
-        self.assertIn("Window titles are missing", prompt)
 
     def test_tidy_summary_spacing(self):
         from daypaw.report import tidy_summary

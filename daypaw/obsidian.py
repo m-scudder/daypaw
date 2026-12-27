@@ -3,8 +3,8 @@
 `export_days` writes `<vault>/<folder>/YYYY-MM-DD.md`:
 - today's note is refreshed with the data so far (no model call, marked in-progress);
 - each finished day gets a final note with the local-model summary;
-- if the summary fails (Ollama not running), the note is marked needs-summary
-  and the next run tries again.
+- if the model can't be reached (Ollama not running), the note gets the plain
+  summary, is marked needs-summary, and the next runs try again for a few days.
 
 Anything you write under "## My notes" is kept when DayPaw rewrites a note.
 Files DayPaw did not create are never overwritten.
@@ -26,9 +26,9 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import web
-from .report import (DayReport, SYSTEM_PROMPT, areas, big_snapshot, build_day_report,
-                     build_summary_prompt, short_files, tidy_summary, title_coverage)
-from . import gitwork
+from .report import (DayReport, areas, big_snapshot, build_day_report, short_files, tidy_summary,
+                     title_coverage)
+from . import gitwork, summary as summaries
 from .timeutil import format_duration
 
 FINAL = "final"
@@ -239,7 +239,8 @@ def render_note(r: DayReport, tz=None, *, status: str, summary: Optional[str] = 
         when = (f" at {summary_at}, before the day ended. The final summary comes after midnight"
                 if summary_at and status == IN_PROGRESS else "")
         body = re.sub(r"^#{1,3}\s+", "#### ", tidy_summary(summary), flags=re.M)  # keep the note's own sections intact
-        out += [body, "", f"*Written by {model} on this Mac{when}.*"]
+        retry = " The wording is tidied up once the local model can be reached." if summary_note else ""
+        out += [body, "", f"*Written by {model} on this Mac{when}.{retry}*"]
     elif status == IN_PROGRESS:
         out.append("*The day isn't over yet. The summary is written after midnight, or now with "
                    "`daypaw summarize`.*")
@@ -294,14 +295,32 @@ def write_atomic(path: Path, text: str) -> None:
 
 # -- exporting ---------------------------------------------------------------
 
-Summarizer = Callable[[str, str], tuple]  # (prompt, system) -> (model, text)
+Summarizer = Callable[[str, str], tuple]  # (prompt, system) -> (model, reply)
+RETRY_DAYS = 3  # how long a finished day waits for the model before its plain summary is final
+
+
+def write_summary(plan, summarizer: Optional[Summarizer]) -> tuple:
+    """(model, text, error). The text is complete even when the model fails."""
+    prompt = plan.prompt()
+    if not prompt or summarizer is None:
+        return summaries.PLAIN, plan.render(), None
+    try:
+        model, reply = summarizer(prompt, summaries.SYSTEM)
+    except Exception as e:  # LLMError, connection refused, timeout...
+        return summaries.PLAIN, plan.render(), e
+    words = plan.check(reply)
+    return (model if words else summaries.PLAIN), plan.render(words), None
 
 
 def export_day(store, config, day: date, *, tz=None, summarizer: Optional[Summarizer],
                in_progress: bool, force: bool = False, home: Optional[Path] = None,
                log: Callable[[str], None] = lambda m: None, git_cache: Optional[Path] = None,
-               git_runner=None, repos: Optional[list] = None) -> Optional[str]:
-    """Write one day's note. Returns the status written, or None if skipped."""
+               git_runner=None, repos: Optional[list] = None, written: Optional[tuple] = None,
+               last_try: bool = False) -> Optional[str]:
+    """Write one day's note. Returns the status written, or None if skipped.
+
+    `written` is a (model, summary) made already. With `last_try`, a day whose
+    model can't be reached is finished with the plain summary."""
     settings = config.obsidian
     check_vault(settings, home)
     path = notes_dir(settings) / f"{day.isoformat()}.md"
@@ -319,23 +338,20 @@ def export_day(store, config, day: date, *, tz=None, summarizer: Optional[Summar
                                 run=git_runner, repos=repos)
     summary = model = note = at = None
     new_status = IN_PROGRESS if in_progress else FINAL
-    if summarizer is not None:
-        try:
-            model, summary = summarizer(
-                build_summary_prompt(r, tz, include_titles=include_titles, coding=coding), SYSTEM_PROMPT)
-            if in_progress:
-                at = _clock(int(time.time()), tz)
-        except Exception as e:  # LLMError, connection refused, timeout...
-            note = str(e).split("\n")[0][:200]
-            if not in_progress:
-                new_status = NEEDS_SUMMARY
-            log(f"No summary for {day.isoformat()} ({type(e).__name__}); will retry.")
-    elif in_progress and previous:
+    if written is not None or summarizer is not None or not in_progress:
+        error = None
+        if written is not None:
+            model, summary = written
+        else:
+            model, summary, error = write_summary(summaries.build_plan(r, coding, include_titles), summarizer)
+        if in_progress:
+            at = _clock(int(time.time()), tz)
+        if error is not None and not in_progress and not last_try:
+            note = str(error).split("\n")[0][:200]
+            new_status = NEEDS_SUMMARY
+            log(f"Plain summary for {day.isoformat()} ({type(error).__name__}); will retry.")
+    elif previous:
         summary, model, at = previous  # keep a summary asked for earlier today
-    elif not in_progress and settings.get("summarize", True):
-        new_status = NEEDS_SUMMARY
-    elif not in_progress:
-        new_status = FINAL
     write_atomic(path, render_note(r, tz, status=new_status, summary=summary, model=model,
                                    summary_note=note, include_titles=include_titles,
                                    my_notes=my_notes, coding=coding, summary_at=at))
@@ -355,7 +371,7 @@ def export_days(store, config, today: date, *, tz=None, summarizer: Optional[Sum
         day = today - timedelta(days=i)
         results[day] = export_day(store, config, day, tz=tz,
                                   summarizer=summarizer if want_summary else None,
-                                  in_progress=False, home=home, log=log, **git)
+                                  in_progress=False, home=home, log=log, last_try=i > RETRY_DAYS, **git)
     results[today] = export_day(store, config, today, tz=tz, summarizer=None,
                                 in_progress=True, home=home, log=log, **git)
     return results
