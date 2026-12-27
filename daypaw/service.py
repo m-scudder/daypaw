@@ -18,7 +18,7 @@ EXPORT_LABEL = f"{_LABELS}.export"
 SYNC_LABEL = f"{_LABELS}.accivelle"
 CAT_LABEL = f"{_LABELS}.cat"
 XCRUN = "/usr/bin/xcrun"
-EXPORT_INTERVAL = 1800  # seconds between Obsidian exports
+EXPORT_INTERVAL = 1800  # seconds between note exports
 LAUNCHCTL = "/bin/launchctl"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"  # added by DayPaw'
@@ -103,7 +103,7 @@ def build_plist(python: str, data_dir: Path) -> bytes:
 
 
 def build_export_plist(python: str, data_dir: Path) -> bytes:
-    """Write Obsidian notes every 30 minutes and at login (catches up missed days)."""
+    """Write the notes every 30 minutes and at login (catches up missed days)."""
     return plistlib.dumps({
         "Label": EXPORT_LABEL,
         "ProgramArguments": [python, "-m", "daypaw", "--data-dir", str(data_dir), "export"],
@@ -293,12 +293,12 @@ def install_mac(data_dir: Path) -> list[str]:
     plist = _load_agent(LABEL, build_plist(python, data_dir))
     notes = [f"Recorder installed as a login item: {plist}"]
     export = _load_agent(EXPORT_LABEL, build_export_plist(python, data_dir))
-    notes.append(f"Obsidian export runs every {EXPORT_INTERVAL // 60} minutes: {export}")
+    notes.append(f"Notes are written every {EXPORT_INTERVAL // 60} minutes: {export}")
     if mac_plist_path(SYNC_LABEL).exists():  # only there once `daypaw connect` has succeeded
         notes.append(f"Accivelle sync runs every {EXPORT_INTERVAL // 60} minutes: {start_sync(data_dir)}")
     launcher = install_launcher(python)
     if launcher:
-        notes.append(f"Command installed: {launcher} (run `daypaw today`)")
+        notes.append(f"Command installed: {launcher} (run `daypaw open`)")
         if profile := add_to_path():
             notes.append(f"Added it to your PATH in {profile}: open a new Terminal window to use `daypaw`")
     return notes

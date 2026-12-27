@@ -219,7 +219,7 @@ def _send_to_accivelle(cfg, paths: Paths, name: str, wait: float = 40) -> None:
 
 
 def _save_summary(cfg, store, paths: Paths, day, model: str, text: str) -> bool:
-    """Put the summary just shown into that day's Obsidian note."""
+    """Put the summary just shown into that day's note."""
     from .obsidian import VaultError, export_day, notes_dir
 
     if not cfg.obsidian.get("enabled", True):
@@ -229,15 +229,15 @@ def _save_summary(cfg, store, paths: Paths, day, model: str, text: str) -> bool:
                             in_progress=day >= date.today(), force=True,
                             log=_file_logger(paths.log), git_cache=paths.root / "repos.json")
     except VaultError as e:
-        _say(f"\nNot saved to Obsidian: {e}")
+        _say(f"\nNote not saved: {e}")
         return False
     except OSError as e:
-        _say(f"\nNot saved to Obsidian: {e.strerror or e}")
+        _say(f"\nNote not saved: {e.strerror or e}")
         return False
     if status:
         print(f"\nSaved to {notes_dir(cfg.obsidian) / (day.isoformat() + '.md')}")
     else:
-        _say("\nNot saved to Obsidian: a note with that name exists that DayPaw didn't write.")
+        _say("\nNote not saved: a note with that name exists that DayPaw didn't write.")
     return bool(status)
 
 
@@ -282,13 +282,13 @@ def cmd_week(args, paths: Paths) -> int:
         status = export_week(store, cfg, first, date.today(), force=True, plan=plan, written=(model, text),
                              log=_file_logger(paths.log))
     except (VaultError, OSError) as e:
-        _say(f"\nNot saved to Obsidian: {getattr(e, 'strerror', None) or e}")
+        _say(f"\nNote not saved: {getattr(e, 'strerror', None) or e}")
         return 1
     if status:
         print(f"\nSaved to {week_path(cfg.obsidian, first)}")
         _send_to_accivelle(cfg, paths, f"{WEEKLY}/{week_name(first)}")
     else:
-        _say("\nNot saved to Obsidian: a note with that name exists that DayPaw didn't write.")
+        _say("\nNote not saved: a note with that name exists that DayPaw didn't write.")
     return 0
 
 
@@ -315,7 +315,7 @@ def cmd_export(args, paths: Paths) -> int:
     log = _file_logger(paths.log)
     store, cfg = _open_report_inputs(paths)
     if not cfg.obsidian.get("enabled", True):
-        print('Obsidian export is turned off ("obsidian": {"enabled": false} in config.json).')
+        print('Daily notes are turned off ("obsidian": {"enabled": false} in config.json).')
         return 0
     summarizer = None
     if not args.no_summary and installed(cfg.summary):
@@ -513,16 +513,16 @@ def cmd_status(args, paths: Paths) -> int:
 
         ob = load_config(paths.config, create=False).obsidian
         if not ob.get("enabled", True):
-            print("Obsidian:      off")
+            print("Notes:         off")
         else:
             problem = sync_problem(vault_dir(ob))
             sched = (" (every 30 min)" if sys.platform == "darwin" and mac_is_loaded(EXPORT_LABEL)
                      else " (run: daypaw export)")
             if problem and ob.get("allow_synced_vault") is True:
-                print(f"Obsidian:      {notes_dir(ob)}{sched}")
+                print(f"Notes:         {notes_dir(ob)}{sched}")
                 print(f"               synced off this Mac ({problem}); allowed in config.json")
             else:
-                print(f"Obsidian:      {notes_dir(ob)}" + (f"  REFUSED: {problem}" if problem else sched))
+                print(f"Notes:         {notes_dir(ob)}" + (f"  REFUSED: {problem}" if problem else sched))
     except Exception:
         pass
     try:
@@ -642,7 +642,7 @@ def cmd_setup(args, paths: Paths) -> int:
             print("DayPaw is installed but paused. Run `daypaw resume` to start recording.")
             return 0
         if status and status.get("last_result") == "recorded" and not problems:
-            print("\nDayPaw is recording. Look at your day with `daypaw today`, and find each day's note in:")
+            print("\nDayPaw is recording. See your day with `daypaw open`. Each day's note is kept in:")
             print(f"  {_notes_folder(paths)}")
             return 0
         if NO_ACCESSIBILITY in problems and not opened:
@@ -683,6 +683,58 @@ def cmd_update(args, paths: Paths) -> int:
         return 1
     sys.stdout.flush()
     os.execv("/bin/bash", ["/bin/bash", str(script)])
+
+
+def cmd_open(args, paths: Paths) -> int:
+    """Show a day or week as a page in the browser."""
+    opener = "/usr/bin/open"
+    netguard.install(netguard.OFFLINE, _git_allow() + [opener])
+    from .obsidian import VaultError, export_day, notes_dir
+    from .page import write_pages
+    from .report import build_day_report
+    from .summary import build_plan
+
+    store, cfg = _open_report_inputs(paths)
+    if not cfg.obsidian.get("enabled", True):
+        print('Notes are turned off ("obsidian": {"enabled": false} in config.json), so there is no page to show.')
+        return 1
+    today, notes, fallback = date.today(), notes_dir(cfg.obsidian), {}
+    day = _parse_day(args.date) if args.date else None
+    try:
+        if day in (None, today):
+            report = build_day_report(store, cfg, today)
+            if report.active_seconds:
+                export_day(store, cfg, today, summarizer=None, in_progress=True, log=_file_logger(paths.log),
+                           git_cache=paths.root / "repos.json")
+                plan = build_plan(report, _coding(report, cfg, paths, True), bool(cfg.summary.get("include_titles", True)))
+                fallback[today.isoformat()] = plan.render() + "\n\n*So far today.*"
+        names = write_pages(notes, paths.root / "pages", fallback)
+    except VaultError as e:
+        raise SystemExit(f"daypaw: {e}")
+    except OSError as e:
+        raise SystemExit(f"daypaw: cannot read the notes in {notes}: {e.strerror or e}")
+    if args.week:
+        y, w, _ = (day or today).isocalendar()
+        wanted = f"{y}-W{w:02d}"
+    else:
+        wanted = day.isoformat() if day else None
+    same = [n for n in names if ("W" in n) == args.week]
+    if wanted not in same:
+        if day or not same:
+            print(f"There is no note for {wanted or 'any day'} yet. DayPaw writes them every 30 minutes"
+                  + (", and weekly ones once the week is over (or with `daypaw week`)." if args.week else "."))
+            return 1
+        wanted = same[-1]
+    target = paths.root / "pages" / f"{wanted}.html"
+    print(f"Opening {target}")
+    if not args.no_open:
+        if sys.platform == "darwin":
+            import subprocess
+
+            subprocess.run([opener, str(target)])
+        elif os.name == "nt":
+            os.startfile(target)
+    return 0
 
 
 def cmd_vault(args, paths: Paths) -> int:
@@ -760,7 +812,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--model", help="Ollama model name (default: best installed local model)")
     s.add_argument("--no-titles", action="store_true", help="send app names only, no window titles")
     s.add_argument("--dry-run", action="store_true", help="show exactly what would be sent, send nothing")
-    s.add_argument("--no-save", action="store_true", help="print only; don't write it into the Obsidian note")
+    s.add_argument("--no-save", action="store_true", help="print only; don't write it into the day's note")
     s.set_defaults(func=cmd_summarize)
 
     w = sub.add_parser("week", help="recap of the week so far (on a Monday: of the week that just ended)")
@@ -771,7 +823,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--no-save", action="store_true", help="print only; don't write the weekly note")
     w.set_defaults(func=cmd_week)
 
-    e = sub.add_parser("export", help="write daily and weekly notes to the Obsidian vault (runs every 30 min after install)")
+    e = sub.add_parser("export", help="write daily and weekly notes (runs every 30 min after install)")
     e.add_argument("--date", help="rewrite one day's note: YYYY-MM-DD, 'today' or 'yesterday'")
     e.add_argument("--model", help="Ollama model name (default: as in config.json)")
     e.add_argument("--no-summary", action="store_true", help="skip the model summary")
@@ -794,6 +846,11 @@ def build_parser() -> argparse.ArgumentParser:
     u = sub.add_parser("setup", help="macOS: check the permissions and help with what's missing")
     u.add_argument("--wait", type=float, default=300, help=argparse.SUPPRESS)
     u.set_defaults(func=cmd_setup)
+    o = sub.add_parser("open", help="show a day as a page in your browser")
+    o.add_argument("--date", help="YYYY-MM-DD, 'today' or 'yesterday' (default: the latest day)")
+    o.add_argument("--week", action="store_true", help="show the week's recap instead")
+    o.add_argument("--no-open", action="store_true", help="only write the page and print where it is")
+    o.set_defaults(func=cmd_open)
     v = sub.add_parser("vault", help="show or change the folder your notes go to")
     v.add_argument("folder", nargs="?", help="a folder, or your Obsidian vault")
     v.add_argument("--allow-sync", action="store_true", help="accept a folder that iCloud or another service uploads")

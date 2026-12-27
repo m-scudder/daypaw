@@ -23,11 +23,10 @@ curl -fsSL https://raw.githubusercontent.com/m-scudder/daypaw/main/install.sh | 
    titles; it never records keystrokes or screenshots.
 
 The installer says when DayPaw is recording. It starts by itself at every login. The next
-day, open a new Terminal window and run `daypaw today`, or read the note in
-`~/DayPaw Vault/Daily`.
+day, open a new Terminal window and run `daypaw open` to see your day in the browser.
 
-- **Obsidian:** `daypaw vault "~/My Vault"` sends new notes to your own vault. Without
-  Obsidian, the notes open in any text editor.
+- **Obsidian:** `daypaw vault "~/My Vault"` sends new notes to your own vault. You don't
+  need Obsidian: `daypaw open` shows the same notes as pages.
 - **Better wording (optional):** with [Ollama](https://ollama.com) and a model
   installed, DayPaw rewords your commit messages on your Mac. It works without it.
 - **Update:** `daypaw update`
@@ -45,13 +44,15 @@ The code goes to `~/.daypaw/app`. To run it from a git checkout instead, use
 ## Everyday use
 
 ```
+daypaw open                  # the latest day as a page in your browser
+daypaw open --week           # the week's recap as a page
 daypaw today                 # active time by app and by title (local time)
 daypaw today --date yesterday --all
 daypaw summarize             # the day's summary, saved to its note
 daypaw summarize --dry-run   # the summary without a model, and exactly what a model would get
 daypaw week                  # recap of the week so far, or of last week on a Monday
 daypaw digest                # the day's facts as text, to read or paste anywhere
-daypaw export                # write daily and weekly notes to the Obsidian vault (runs every 30 min)
+daypaw export                # write daily and weekly notes (runs every 30 min)
 daypaw export --date yesterday   # rewrite one day's note
 daypaw connect               # copy finished days to Accivelle (approve once)
 daypaw sync / daypaw disconnect  # send now / stop and forget the sign-in
@@ -131,7 +132,14 @@ week, `--date` picks any other, and `--dry-run` and `--no-save` work as for
 `summarize`. "Still open" shows what is uncommitted when the note is written, so
 redoing an old week can change that part.
 
-## Obsidian daily notes
+## Pages
+
+`daypaw open` shows the latest day in your browser: the summary first, then the hours,
+with the work log and timeline folded below. `--date` picks a day and `--week` shows
+the weekly recap. The pages are files in DayPaw's data folder, made fresh from your
+notes each time. They contain no scripts and can't load anything from the internet.
+
+## Daily notes
 
 Every 30 minutes, and at login, DayPaw writes one note per day to
 `~/DayPaw Vault/Daily/YYYY-MM-DD.md`. Open that folder in Obsidian with

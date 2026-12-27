@@ -100,7 +100,7 @@ def check_vault(settings: dict, home: Optional[Path] = None) -> Path:
         return vault  # the owner chose a synced vault knowingly
     problem = sync_problem(vault, home)
     if problem:
-        raise VaultError(f"Not writing to the Obsidian vault: {problem}, so your activity would "
+        raise VaultError(f"Not writing the notes: {problem}, so your activity would "
                          "leave this Mac. Set \"obsidian\": {\"vault\": ...} in config.json to a "
                          "local folder, or add \"allow_synced_vault\": true to accept that.")
     return vault
