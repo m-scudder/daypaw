@@ -55,6 +55,13 @@ def permission_target() -> str:
     return os.path.realpath(sys.executable)
 
 
+def files_permission_target() -> str:
+    """What needs Full Disk Access. For a Python inside another app, such as Xcode, macOS checks that app."""
+    target = permission_target()
+    outer = target.partition(".app/")[0] + ".app"
+    return outer if outer != target and ".app/" in target else target
+
+
 def problem_help(code: str) -> str:
     return PROBLEM_HELP.get(code, code).format(python=permission_target())
 
