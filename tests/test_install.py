@@ -91,6 +91,15 @@ class SetupTests(HomeCase):
         self.assertIn("Full Disk Access", out)
         self.assertIn("DayPaw is recording", out)
 
+    def test_a_python_inside_xcode_needs_permission_for_xcode(self):
+        from daypaw.adapters import base
+        inside = "Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app"
+        for python, wanted in ((f"/Applications/Xcode.app/{inside}", "/Applications/Xcode.app"),
+                               ("/Library/Python3.framework/Resources/Python.app", "/Library/Python3.framework/Resources/Python.app"),
+                               ("/usr/local/bin/python3.12", "/usr/local/bin/python3.12")):
+            with mock.patch.object(base, "permission_target", return_value=python):
+                self.assertEqual(base.files_permission_target(), wanted)
+
     def test_status_says_when_notes_are_blocked(self):
         cli._save_notes_state(self.paths, True)
         self.assertIn("BLOCKED", self.run_cmd(cli.cmd_status)[1])

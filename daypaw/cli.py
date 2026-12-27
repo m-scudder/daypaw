@@ -717,7 +717,7 @@ def cmd_setup(args, paths: Paths) -> int:
 def _notes_allowed(paths: Paths, deadline: float) -> bool:
     """Can the background job open the notes folder? iCloud Drive, Documents and Desktop need permission."""
     from . import service
-    from .adapters.base import permission_target
+    from .adapters.base import files_permission_target
     import subprocess
 
     def blocked() -> bool:
@@ -733,12 +733,15 @@ def _notes_allowed(paths: Paths, deadline: float) -> bool:
 
     if not blocked():
         return True
-    target = permission_target()
+    target = files_permission_target()
+    name = Path(target).stem
     subprocess.run(["/usr/bin/open", "-R", target])
     subprocess.run(["/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"])
     print("\nOne step for you: macOS doesn't let Python open your notes folder:")
     print(f"  {_notes_folder(paths)}")
-    print("Two windows opened. Drag the Python app from Finder into the Full Disk Access list and")
+    if name != "Python":
+        print(f"This Mac uses the Python inside {name}, so macOS asks for permission for {name}.")
+    print(f"Two windows opened. Drag {name} from Finder into the Full Disk Access list and")
     print("switch it on. (Or click +, press Cmd+Shift+G and paste this:")
     print(f"  {target} )")
     print("To avoid this permission, keep the notes in your home folder: daypaw vault \"~/DayPaw Vault\"")

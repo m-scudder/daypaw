@@ -17,9 +17,10 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'DayPaw was not installed: %s\n' "$*" >&2; exit 1; }
 
 find_python() {
-    # Apple's own Python first: its place never changes, so macOS keeps the permission.
+    # The Python DayPaw already uses comes first: macOS gave its permissions to that one.
+    # Then the command line tools' own: Xcode's copy would need permissions for all of Xcode.
     local p
-    for p in /usr/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+    for p in "$1" /Library/Developer/CommandLineTools/usr/bin/python3 /usr/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
         if [ -x "$p" ] && "$p" -c 'import sqlite3, sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
             printf '%s' "$p"
             return 0
@@ -39,15 +40,17 @@ main() {
         exit 1
     fi
     local python
-    python="$(find_python)" || die "Python 3.9 or later wasn't found. Run: xcode-select --install"
 
-    local plist="$HOME/Library/LaunchAgents/$LABEL.plist" current=""
+    local plist="$HOME/Library/LaunchAgents/$LABEL.plist" current="" used=""
     if [ -f "$plist" ]; then
+        used="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$plist" 2>/dev/null || true)"
         current="$(/usr/libexec/PlistBuddy -c 'Print :WorkingDirectory' "$plist" 2>/dev/null || true)"
     fi
     if [ -n "$current" ] && [ "$current" != "$APP" ] && [ -e "$current/.git" ]; then
         die "this Mac already runs DayPaw from $current. Update it there with git pull."
     fi
+
+    python="$(find_python "$used")" || die "Python 3.9 or later wasn't found. Run: xcode-select --install"
 
     mkdir -p "$HOME_DIR"
     WORK="$(mktemp -d "$HOME_DIR/.new.XXXXXX")"
