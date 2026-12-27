@@ -1,6 +1,6 @@
 # DayPaw website
 
-Homepage for [DayPaw](https://daypaw.whomayank.com): the cat takes notes on your visit, inside the tab only, and shows them as a page at the end. An email box collects early access requests.
+Homepage for [DayPaw](https://daypaw.whomayank.com): the cat takes notes on your visit, inside the tab only, and shows them as a page at the end. An email box collects early access requests, and a section shows how to install DayPaw with Homebrew.
 
 | Path | What it is |
 |---|---|
