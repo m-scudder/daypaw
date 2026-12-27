@@ -71,6 +71,10 @@ DayPaw works out the summary itself, so the times are exact and nothing is guess
   email subjects are left out.
 - **Time:** active time and what took the most of it.
 
+A window counts towards a project when its title or page names it, when the open file is
+in its folder (macOS), or when the file or terminal folder in its title is one that only
+that project changed that day. Other coding time is shown on its own line, not guessed.
+
 A local Ollama model only rewords the commit messages. It gets those messages and
 nothing else, not even the project's name. DayPaw checks each sentence and keeps your
 own wording when one adds a number or name, or skips part of the work. Without Ollama
@@ -188,6 +192,9 @@ Incognito and private Chrome-family windows are recorded only as "Private
 window", with no address; Safari's private windows can't be told apart.
 Gmail and Outlook record no subject lines. macOS asks once for permission to
 control each browser.
+
+**Open files (macOS).** For other apps, DayPaw records which of your repositories
+the front window's open file is in: the repository's folder, not the file's path.
 
 ## How recording works
 

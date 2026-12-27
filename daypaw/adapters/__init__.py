@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from typing import Callable, Optional
 
 from .base import Adapter, AdapterError
 
@@ -11,11 +12,11 @@ class UnsupportedPlatform(Exception):
     pass
 
 
-def get_adapter() -> Adapter:
+def get_adapter(project_of: Optional[Callable[[str], str]] = None) -> Adapter:
     if sys.platform == "darwin":
         from .macos import MacAdapter
 
-        return MacAdapter()
+        return MacAdapter(project_of=project_of)
     if sys.platform == "win32":
         from .windows import WindowsAdapter
 

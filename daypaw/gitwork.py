@@ -355,14 +355,68 @@ def _name_pattern(name: str):
     return re.compile(r"(?<![\w-])" + r"[-_. ]".join(parts) + r"(?![\w-])")
 
 
+PROJECT = "project:"  # how a window's project folder is stored, in place of a page address
+
+
+class ProjectFinder:
+    """File path -> 'project:<repository folder>', from the list of repositories the export
+    keeps. Reads that list only, never the folders themselves."""
+
+    def __init__(self, cache_path: Path):
+        self.path, self._stamp, self._repos = Path(cache_path), None, []
+
+    def __call__(self, file: str) -> str:
+        try:
+            stamp = self.path.stat().st_mtime_ns
+            if stamp != self._stamp:
+                repos = json.loads(self.path.read_text(encoding="utf-8"))["repos"]
+                self._repos = sorted((str(r).rstrip("/") for r in repos), key=len, reverse=True)
+                self._stamp = stamp
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # keep the last good list
+        return next((PROJECT + r for r in self._repos if file == r or file.startswith(r + "/")), "")
+
+
+_EDITORS = {"code", "visual studio code", "code - insiders", "cursor", "windsurf", "zed", "xcode", "android studio",
+            "intellij idea", "pycharm", "webstorm", "goland", "sublime text", "vim", "neovim"}
+_TERMINALS = {"terminal", "iterm2", "iterm", "warp", "ghostty", "kitty", "alacritty", "wezterm",
+              "windowsterminal", "powershell"}
+# Every project has these, so they don't say which one a window shows.
+_ANY_PROJECT = re.compile(r"^(?:readme|index|main|app|__init__|setup|conftest|config|settings|package|package-lock"
+                          r"|dockerfile|makefile|requirements|pyproject|tsconfig|changelog|license|\.\w+)(?:\.\w+)*$", re.I)
+
+
+def app_key(app: str) -> str:
+    return (app or "").strip().casefold().removesuffix(".exe").removesuffix(".app")
+
+
+def _names_in(repos: list) -> tuple:
+    """({file name: repo}, {folder name: repo}) for names only one repository touched."""
+    files: dict = {}
+    folders: dict = {}
+    for r in repos:
+        for path in [f[0] for c in r.commits for f in c.files] + [u[1] for u in r.uncommitted]:
+            *parents, name = path.strip("/").split("/")
+            if not _ANY_PROJECT.match(name):
+                files.setdefault(name.casefold(), {})[id(r)] = r
+            for p in parents:
+                if len(p) >= 3 and p.casefold() not in GENERIC_NAMES:
+                    folders.setdefault(p.casefold(), {})[id(r)] = r
+    return tuple({k: next(iter(v.values())) for k, v in d.items() if len(v) == 1} for d in (files, folders))
+
+
 def owner_finder(repos: list[RepoDay]) -> Callable:
     """(app, title, url) -> the repository that window belongs to (the longest name that matches), or None."""
     named = sorted((r for r in repos if len(r.name) >= 3 and r.name.casefold() not in GENERIC_NAMES),
                    key=lambda r: -len(r.name))
     patterns = [(r, _name_pattern(r.name)) for r in named]
     by_project = {r.project.casefold(): r for r in repos if r.project}
+    by_path = {r.path.rstrip("/"): r for r in repos}
+    files, folders = _names_in(repos)
 
     def owner(app: str, title: str, url: str = "") -> Optional[RepoDay]:
+        if (url or "").startswith(PROJECT):
+            return by_path.get(url[len(PROJECT):])
         if url and web.is_browser(app):
             _, _, project = web.classify(title, url)
             if project:
@@ -374,7 +428,12 @@ def owner_finder(repos: list[RepoDay]) -> Callable:
                 if hit is not None:
                     return hit
         t = (title or "").casefold()
-        return next((r for r, p in patterns if p.search(t)), None)
+        hit = next((r for r, p in patterns if p.search(t)), None)
+        if hit is None and t:  # "ctd.yaml — Untitled (Workspace)", "control-plane — -zsh"
+            first = re.split(r"\s+[—–-]\s+| \(", t, maxsplit=1)[0].strip()
+            names = files if app_key(app) in _EDITORS else folders if app_key(app) in _TERMINALS else {}
+            hit = names.get(first)
+        return hit
 
     return owner
 

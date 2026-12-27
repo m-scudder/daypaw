@@ -30,6 +30,7 @@ MAX_ALSO = 8
 PER_SENTENCE = 5       # commits reworded together
 MAX_SENTENCES = 4      # per project
 MIN_ALSO = 15 * 60     # seconds in a week before something is worth a line
+MIN_TICKETS = 5 * 60   # ... for tickets: opened briefly, but they name the work
 
 
 def monday(day: date) -> date:
@@ -124,7 +125,7 @@ def build_week(reports: list, coding: list, include_titles: bool = True, tz=None
         if not (messages or plain or d.uncommitted):
             also.append(Also(d.name, secs))
     also += summaries.group(list(items.values()))
-    plan.also = sorted((a for a in also if a.seconds >= MIN_ALSO), key=lambda a: (-a.seconds, a.name))[:MAX_ALSO]
+    plan.also = summaries.ranked([a for a in also if a.seconds >= (MIN_TICKETS if a.name == "Tickets" else MIN_ALSO)], MAX_ALSO)
     plan.days = [(r.day, r.active_seconds, _main_things(r, coding, include_titles, tz))
                  for r in reports if r.active_seconds]
     return plan
@@ -149,7 +150,7 @@ def _main_things(r: DayReport, coding: list, include_titles: bool, tz) -> list:
     today = [replace(d, commits=[c for c in d.commits if local_date(c.ts, tz) == r.day], uncommitted=[],
                      uncommitted_total=0) for d in coding]
     plan = summaries.build_plan(r, today, include_titles)
-    things = [(p.name, p.seconds) for p in plan.done] + [(a.name, a.seconds) for a in plan.also]
+    things = [(p.name, p.seconds) for p in plan.done] + [(a.name, a.seconds) for a in plan.also if a.name != summaries.UNNAMED]
     return [name for name, secs in sorted(things, key=lambda x: -x[1])[:3]]
 
 

@@ -19,7 +19,8 @@ class Sample:
     idle_seconds: float
     # Problem codes the adapter hit (e.g. missing permission). Never contains titles.
     problems: frozenset = field(default_factory=frozenset)
-    # Browser page address without query or fragment ("" when not a browser).
+    # Browser page address without query or fragment, or "project:<folder>" for a window
+    # that shows a file of a known project ("" otherwise).
     url: str = ""
     # Why the title is empty, when it is: "no-window", "no-title" ("" when it isn't empty).
     title_gap: str = ""
