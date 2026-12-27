@@ -220,7 +220,7 @@ It reads only counts, times and problem flags, never app names or titles, and ha
 
 ## The desktop cat (macOS)
 
-`daypaw cat on` starts a small cat at the bottom right of the screen. It has four
+`daypaw cat on` brings the cat from the website to the bottom right of the screen. It has four
 moods; `daypaw cat demo` shows them all.
 
 | When | What it does |

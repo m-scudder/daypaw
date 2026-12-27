@@ -72,6 +72,12 @@ body[data-t="4"] .hours{color:#fff3df}
 
 .deny{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(24px,4vw,64px);margin-top:64px}
 .deny h3{font-size:25px;letter-spacing:-.02em;line-height:1.15}.deny p{margin-top:10px;color:var(--soft)}
+.now{font-size:17px}.now a{font-weight:700}
+.steps{list-style:none;padding:0;display:grid;gap:30px;min-width:0}.steps h3{font-size:25px;letter-spacing:-.02em;line-height:1.15}.steps p{margin-top:8px;color:var(--soft)}
+code{font:500 .88em/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+.cmd{display:flex;align-items:center;gap:12px;margin-top:12px;background:#2b160d;color:#fff6e6;border-radius:16px;padding:8px 8px 8px 20px}.cmd code{flex:1;min-width:0;font-size:clamp(14px,4vw,17px)}.cmd span{white-space:nowrap}
+.cmd button{height:44px;min-width:84px;padding:0 18px;border-radius:12px;background:#fff6e6;color:#2b160d;font-weight:700;font-size:16px}.cmd button:hover{background:#ffdcae}
+.off{font-size:17px}
 .night{padding-bottom:120px}
 .night form input{border-color:#fff3df}.night form button{background:var(--cat);color:#2b160d}.night form button:hover{background:#ffa04a}
 .moods{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;margin:56px 0 120px}
@@ -90,6 +96,7 @@ footer{max-width:1560px;margin:auto;padding:0 var(--pad) 40px;font-size:16px;col
  <h1>Ask the cat what you did today</h1>
  <p class="lead">DayPaw notes the app in front of you and turns your day into one page. Nothing leaves your Mac unless you say so.</p>
  <form novalidate><label class="sr" for="e1">Email</label><input id="e1" type="email" name="email" autocomplete="email" placeholder="Your email" required><button>Get early access</button></form><p class="msg" role="status">For Mac. Pause it any time.</p>
+ <p class="now">Happy to use Terminal? <a href="#install">Install it now</a></p>
  <img src="cat.webp" alt="An orange cat sitting between a laptop full of code and a clipboard that lists the day: fixed the login bug, planned the release, talked to the team, shipped it" width="724" height="365">
 </section>
 
@@ -113,6 +120,16 @@ footer{max-width:1560px;margin:auto;padding:0 var(--pad) 40px;font-size:16px;col
 <section data-s="3" data-n="Where it stays">
  <h2>An indoor cat</h2>
  <div class="deny"><div><h3>The recorder can’t go online</h3><p>It refuses every network connection before it happens. The part that writes summaries can only reach a model on your own Mac.</p></div><div><h3>It avoids synced folders</h3><p>If your notes sit in iCloud Drive or Dropbox, DayPaw won’t write there until you tell it that’s fine.</p></div><div><h3>Sending is your choice</h3><p>Connect Accivelle and finished days are copied there. Disconnect, and it stops and forgets the sign-in.</p></div></div>
+</section>
+
+<section id="install" class="two" data-s="3" data-n="How to install it">
+ <div><h2>Let the cat in</h2><p class="lead">You need a Mac with <a href="https://brew.sh">Homebrew</a>. Open Terminal and run these one after the other.</p><p class="lead">macOS then asks you to allow Python to read window titles. Setup opens the right settings and shows you what to switch on.</p></div>
+ <ol class="steps">
+  <li><h3>Install DayPaw</h3><div class="cmd"><code>brew install <span>m-scudder/tap/daypaw</span></code><button aria-label="Copy the install command">Copy</button></div></li>
+  <li><h3>Start it</h3><div class="cmd"><code>daypaw setup</code><button aria-label="Copy the setup command">Copy</button></div></li>
+  <li><h3>Click the cat in your menu bar</h3><p>Give it an hour or so of work, then choose Open Today.</p></li>
+  <li class="off"><p>Changed your mind? Run <code>daypaw uninstall</code>, then <code>brew uninstall daypaw</code>. The code is open on <a href="https://github.com/m-scudder/daypaw">GitHub</a>.</p></li>
+ </ol>
 </section>
 
 <section class="night" data-s="4" data-n="After dark">
@@ -149,6 +166,7 @@ setInterval(()=>{const n=Date.now(),dt=(n-last)/1000;last=n;if(document.hidden||
  $('vs').textContent=`You spent ${span(Math.round(active))} here${top[0]?', most of it on “'+top[0][0].dataset.n+'”':''}.${idle>3?' You drifted off for '+span(Math.round(idle))+', and so did the cat.':''}`},1000);
 log('Opened this page');log(secs[0].dataset.n);place();
 $('ex').onclick=e=>{const b=e.target.closest('button');if(!b)return;const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);document.querySelectorAll(`#blocks [data-k="${b.dataset.x}"]`).forEach(d=>d.classList.toggle('x',on));say(on?'Never saw it':'Noted')};
+document.querySelectorAll('.cmd button').forEach(b=>b.onclick=async()=>{const c=b.previousElementSibling;try{await navigator.clipboard.writeText(c.textContent);b.textContent='Copied'}catch{getSelection().selectAllChildren(c);b.textContent='Press ⌘C'}say('Noted');setTimeout(()=>b.textContent='Copy',2500)});
 $('moods').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.m==='nap'){hold=Date.now()+3500;nap(true)}else{hold=0;nap(false);say(b.dataset.m,3000);puss.do({'Logged':'wave','Time to stretch!':'stretch'}[b.dataset.m]||'worry',3)}};
 document.querySelectorAll('form').forEach(f=>f.onsubmit=async e=>{e.preventDefault();const i=f.querySelector('input'),b=f.querySelector('button'),m=f.nextElementSibling,v=i.value.trim();
  if(!v||!i.validity.valid){m.textContent='Check the email address and try again.';i.focus();return}
