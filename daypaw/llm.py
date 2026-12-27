@@ -114,12 +114,16 @@ class OllamaClient:
         return list(self._request("GET", "/api/tags", timeout=10).get("models", []))
 
     def chat(self, model: str, system: str, prompt: str) -> str:
-        reply = self._request("POST", "/api/chat", {
+        body = {
             "model": model,
             "stream": False,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-            "options": {"temperature": 0.3},
-        })
+            # Ollama's default room is small: a busy week overflows it and the model never ends.
+            "options": {"temperature": 0.3, "num_ctx": 8192, "num_predict": 5000},
+        }
+        if model.casefold().startswith("gpt-oss"):
+            body["think"] = "low"  # rewording needs little thought; long thinking takes minutes
+        reply = self._request("POST", "/api/chat", body)
         text = (reply.get("message") or {}).get("content", "")
         if not text.strip():
             raise LLMError("The local model returned an empty answer.")

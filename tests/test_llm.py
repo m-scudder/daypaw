@@ -93,6 +93,10 @@ class LLMTests(unittest.TestCase):
         sent = FakeOllama.received[0]
         self.assertFalse(sent["stream"])
         self.assertEqual([m["role"] for m in sent["messages"]], ["system", "user"])
+        self.assertEqual(sent["think"], "low")
+        self.assertLess(sent["options"]["num_predict"], sent["options"]["num_ctx"])  # can't run on
+        OllamaClient("127.0.0.1", self.port).chat("llama3.2", "S", "P")
+        self.assertNotIn("think", FakeOllama.received[-1])  # others may refuse the setting
         self.assertEqual(sent["messages"][1]["content"], "PROMPT")
 
     def test_explicit_cloud_model_refused(self):
