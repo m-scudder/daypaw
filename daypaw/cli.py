@@ -537,7 +537,15 @@ def cmd_menu(args, paths: Paths) -> int:
 
 
 def cmd_show(args, paths: Paths) -> int:
-    """For the menu bar cat: show what it left in open.txt. Nobody sees a Terminal, so problems become a page."""
+    """For the menu bar cat: show what it left in open.txt, then remove that so the cat knows it's done."""
+    try:
+        return _show(paths)
+    finally:
+        paths.wanted.unlink(missing_ok=True)
+
+
+def _show(paths: Paths) -> int:
+    """Nobody sees a Terminal here, so problems become a page."""
     import contextlib
     import io
     import subprocess
@@ -874,9 +882,10 @@ def cmd_open(args, paths: Paths) -> int:
         if day in (None, today):
             report = build_day_report(store, cfg, today)
             if report.active_seconds:
+                coding = _coding(report, cfg, paths, True)
                 export_day(store, cfg, today, summarizer=None, in_progress=True, log=_file_logger(paths.log),
-                           git_cache=paths.root / "repos.json")
-                plan = build_plan(report, _coding(report, cfg, paths, True), bool(cfg.summary.get("include_titles", True)))
+                           coding=coding)
+                plan = build_plan(report, coding, bool(cfg.summary.get("include_titles", True)))
                 fallback[today.isoformat()] = plan.render() + "\n\n*So far today.*"
         names = write_pages(notes, paths.root / "pages", fallback)
     except VaultError as e:

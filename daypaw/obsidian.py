@@ -328,10 +328,10 @@ def export_day(store, config, day: date, *, tz=None, summarizer: Optional[Summar
                in_progress: bool, force: bool = False, home: Optional[Path] = None,
                log: Callable[[str], None] = lambda m: None, git_cache: Optional[Path] = None,
                git_runner=None, repos: Optional[list] = None, written: Optional[tuple] = None,
-               last_try: bool = False) -> Optional[str]:
+               last_try: bool = False, coding: Optional[list] = None) -> Optional[str]:
     """Write one day's note. Returns the status written, or None if skipped.
 
-    `written` is a (model, summary) made already. With `last_try`, a day whose
+    `written` is a (model, summary) made already, `coding` the day's git work if known. With `last_try`, a day whose
     model can't be reached is finished with the plain summary."""
     settings = config.obsidian
     check_vault(settings, home)
@@ -346,8 +346,9 @@ def export_day(store, config, day: date, *, tz=None, summarizer: Optional[Summar
     if not r.active_seconds:
         return None
     include_titles = bool(config.summary.get("include_titles", True))
-    coding = gitwork.for_report(r, config, tz, cache_path=git_cache, with_uncommitted=in_progress,
-                                run=git_runner, repos=repos)
+    if coding is None:
+        coding = gitwork.for_report(r, config, tz, cache_path=git_cache, with_uncommitted=in_progress,
+                                    run=git_runner, repos=repos)
     summary = model = note = at = None
     new_status = IN_PROGRESS if in_progress else FINAL
     if written is not None or summarizer is not None or not in_progress:

@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -311,6 +312,8 @@ def uncommitted_today(repo: str, lo: int, hi: int, run: Runner) -> list:
         lines = [l for l in run(repo, ["status", "--porcelain=v1", "--untracked-files=normal"]).splitlines() if l.strip()]
     except GitError:
         return []
+    if not lines:
+        return []
     stats = {}
     try:
         for line in run(repo, ["diff", "HEAD", "--numstat", "--no-textconv", "--no-ext-diff", "--no-renames"]).splitlines():
@@ -478,7 +481,9 @@ def collect(settings: dict, lo: int, hi: int, segments: list, *, run: Optional[R
     paths = repos if repos is not None else cached_repos(settings, cache_path)
     emails = settings.get("author_emails", [])
     ignore = list(DEFAULT_IGNORE_SUBJECTS) + list(settings.get("ignore_commit_subjects", []))
-    days = [repo_day(p, lo, hi, run, emails, with_uncommitted, ignore) for p in paths]
+    # Mostly waiting for git, so ask about several repositories at once.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        days = list(pool.map(lambda p: repo_day(p, lo, hi, run, emails, with_uncommitted, ignore), paths))
     match_time(days, segments)
     # Several clones of one project share commits: list each commit once, in the
     # copy you spent the most time in.
