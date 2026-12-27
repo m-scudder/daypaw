@@ -63,10 +63,13 @@ _SILENT_APPS = {  # editors and terminals count through their repository; the re
     "keychain access", "whatsapp", "messages", "telegram", "signal", "discord", "spotify", "music", "tv",
     "photos", "app store", "youtube", "netflix", "podcasts", "books", "steam", "notes", "stickies", "preview", "calendar", "activity monitor", "simulator", "cisco secure client", "loginwindow",
 }
+# Travel plans live in ordinary documents and chats. Checked only for windows that
+# don't belong to a project, so working on a travel app still counts.
+_TRAVEL = re.compile(r"\b(?:itinerary|vacation|honeymoon|(?<!round )(?<!round-)trip)\b", re.I)
 _EMPTY_TITLES = {
     "", "chrome", "new tab", "newtab", "home", "inbox", "untitled", "sign in", "log in", "login", "settings",
     "dashboard", "loading", "new chat", "new session", "zoom", "zoom workplace", "projects", "recents",
-    "downloads", "documents", "welcome", "index", "private window", "private page", "plugins", "general",
+    "downloads", "documents", "welcome", "code", "obsidian", "completed", "agile board", "portal", "index", "private window", "private page", "plugins", "general",
 }
 _MEETING_TITLES = {"zoom meeting", "meeting", "zoom webinar", "microsoft teams meeting"}
 _TICKET = re.compile(r"^\W*([A-Z][A-Z0-9]{1,11}-\d+)\b[\]\s:·|-]*(.*)$")
@@ -83,7 +86,7 @@ documents doc docs sheet sheets slides deck design page pages site website app a
 test tests testing guide list tracker tasks task board backlog summary overview template invoice invoices budget
 proposal contract brief research ideas feedback kickoff onboarding internal external customer customers client clients
 product products service services platform system systems server api user users account accounts admin dashboard
-create build add fix make get set using google microsoft apple github gitlab claude chatgpt open show search help
+strategy impact portal code trip create build add fix make get set using google microsoft apple github gitlab claude chatgpt open show search help
 """.split())
 
 
@@ -203,6 +206,9 @@ def _shared_names(titles: list) -> list:
         support = sum(any(tuple(ws[i:i + n]) == key for i in range(len(ws) - n + 1)) for ws in lists.values())
         if support >= (3 if n == 1 else 2):
             scored.append((support, n, text, key))
+    # One word is a vague name when most of its titles share a longer one around it.
+    scored = [x for x in scored if x[1] > 1 or not any(
+        y[1] > 1 and x[3][0] in y[3] and y[0] >= 0.6 * x[0] for y in scored)]
     scored.sort(key=lambda x: (-x[0], -x[1], x[2]))
     return [(text, key) for _, _, text, key in scored]
 
@@ -255,7 +261,10 @@ def group(items: list) -> list:
     """Items about one project, client or site become one line with the time added up."""
     left = list(items)
     out = []
-    names = [i.name for i in left if i.kind not in ("chat", "review")]
+    tickets = [i for i in left if i.kind == "ticket" and _TICKET.match(i.name)]
+    # A ticket's prefix (PAY-212) names a tracker, not a client.
+    names = [_TICKET.sub(r"\2", i.name) if i in tickets else i.name
+             for i in left if i.kind not in ("chat", "review")]
     hosts = {i.host for i in left if i.kind == "site"}
     known = [(_host_name(h), tuple(w.casefold() for w in _words(_host_name(h)))) for h in hosts if _host_name(h) != h]
     for text, key in known + _shared_names(names):
@@ -275,6 +284,12 @@ def group(items: list) -> list:
                 parts[what] += i.seconds
         shown = [p for p, _ in sorted(parts.items(), key=lambda kv: -kv[1])]
         out.append(Also(text, sum(i.seconds for i in mine), _distinct(shown)[:4]))
+
+    tickets = [i for i in left if i in tickets]
+    if len(tickets) >= 3:
+        left = [i for i in left if i not in tickets]
+        out.append(Also("Tickets", sum(i.seconds for i in tickets),
+                        _distinct([i.name for i in sorted(tickets, key=lambda i: -i.seconds)])[:4]))
 
     sites: dict = defaultdict(list)
     for i in left:
@@ -506,7 +521,11 @@ class Plan:
         if named < self.active_seconds * 0.15 and not self.done and not self.progress:
             text += ", with little work recorded" if not self.few_titles else ""
         elif top:
-            text += ". Most on " + _join([f"{_md(n)} ({format_duration(s)})" for n, s in top])
+            most = _join([f"{_md(n)} ({format_duration(s)})" for n, s in top])
+            if named >= self.active_seconds * 0.4:
+                text += f". Most on {most}"
+            else:
+                text += f". Largest known parts: {most}. The rest had no clear project"
         if self.few_titles:
             text += " (details limited: few window titles recorded)"
         return text
@@ -545,7 +564,7 @@ def sort_time(r: DayReport, coding: list, include_titles: bool = True) -> tuple:
             spent[id(repo)] += b - a
             continue
         item = _read(app, title, url)
-        if item is None:
+        if item is None or _TRAVEL.search(title or ""):
             continue
         if not include_titles:
             if item.kind in ("site", "mail"):

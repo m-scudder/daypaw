@@ -67,7 +67,7 @@ DayPaw works out the summary itself, so the times are exact and nothing is guess
 - **Done:** projects with commits that day.
 - **In progress:** projects with uncommitted changes. Having a project open doesn't count.
 - **Also worked on:** documents, meetings, tickets, reviews and pages, with everything
-  about one client or project on one line. Leisure sites, searches, private chats and
+  about one client or project on one line. Leisure sites, trips, searches, private chats and
   email subjects are left out.
 - **Time:** active time and what took the most of it.
 

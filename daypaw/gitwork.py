@@ -300,7 +300,9 @@ def _new_folder_files(repo: str, folder: str, run: Runner) -> list:
         files = [f for f in run(repo, ["ls-files", "--others", "--exclude-standard", "-z", "--", folder]).split("\0") if f]
     except GitError:
         return [folder]
-    return files if 0 < len(files) <= MAX_NEW_FILES else [folder]
+    # .claude/, .vscode/ and the like are put there by tools; .github/ is written by hand
+    files = [f for f in files if not any(p.startswith(".") and p != ".github" for p in f.split("/")[:-1])]
+    return files if len(files) <= MAX_NEW_FILES else [folder]
 
 
 def uncommitted_today(repo: str, lo: int, hi: int, run: Runner) -> list:

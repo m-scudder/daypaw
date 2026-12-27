@@ -198,7 +198,12 @@ class GitTests(unittest.TestCase):
         deep.mkdir(parents=True)
         (deep / "form.py").write_text("x\n")
         os.utime(deep / "form.py", (BASE + 3000, BASE + 3000))  # the folders themselves are dated now
+        tool = self.repo / ".tool" / "skills"
+        tool.mkdir(parents=True)
+        (tool / "a.md").write_text("x\n")
+        os.utime(tool / "a.md", (BASE + 3000, BASE + 3000))
         d = for_report(self.report(), Config(), UTC, repos=[str(self.repo)], with_uncommitted=True)[0]
+        self.assertFalse([u for u in d.uncommitted if ".tool" in u[1]])
         self.assertIn(("??", "roles/editor/form.py", 1, 0), d.uncommitted)
 
     def test_note_and_prompt_include_coding(self):
