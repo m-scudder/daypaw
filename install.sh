@@ -46,6 +46,7 @@ main() {
         used="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$plist" 2>/dev/null || true)"
         current="$(/usr/libexec/PlistBuddy -c 'Print :WorkingDirectory' "$plist" 2>/dev/null || true)"
     fi
+    case "$current" in */opt/daypaw/libexec) [ ! -d "$current" ] || die "Homebrew installed DayPaw on this Mac. Run: daypaw update" ;; esac
     if [ -n "$current" ] && [ "$current" != "$APP" ] && [ -e "$current/.git" ]; then
         die "this Mac already runs DayPaw from $current. Update it there with git pull."
     fi

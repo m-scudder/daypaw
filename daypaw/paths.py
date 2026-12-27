@@ -35,4 +35,6 @@ class Paths:
         self.status = self.root / "status.json"
         self.accivelle = self.root / "accivelle.json"
         self.notes = self.root / "notes.json"  # can the background job write the notes?
+        self.menu_off = self.root / "menu-off"  # there when the menu bar cat is hidden
+        self.wanted = self.root / "open.txt"  # what the menu bar cat asked to see
         self.sync_lock = self.root / "accivelle.lock"

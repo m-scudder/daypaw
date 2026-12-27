@@ -7,23 +7,27 @@ unless you connect Accivelle or keep the notes in a synced vault.
 
 ## Install (macOS)
 
-Open Terminal, paste this and press Return:
+DayPaw installs with [Homebrew](https://brew.sh). In Terminal, run these one after the other:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/m-scudder/daypaw/main/install.sh | bash
+brew install m-scudder/tap/daypaw
 ```
 
-1. **Command line tools.** If your Mac doesn't have Apple's free command line tools, a
-   window offers to install them. When it finishes, run the command again.
-2. **System Events.** macOS asks whether Python may control "System Events". Click OK. It
+```
+daypaw setup
+```
+
+`daypaw setup` starts DayPaw and helps with what macOS asks for:
+
+1. **System Events.** macOS asks whether Python may control "System Events". Click OK. It
    asks the same for your browser the first time you use it, and may ask about folders
    such as Documents, where DayPaw looks for your git repositories.
-3. **Accessibility.** System Settings and a Finder window open. Drag the Python app from
+2. **Accessibility.** System Settings and a Finder window open. Drag the Python app from
    Finder into the Accessibility list and switch it on. DayPaw needs this to read window
    titles; it never records keystrokes or screenshots.
 
-The installer says when DayPaw is recording. It starts by itself at every login. The next
-day, open a new Terminal window and run `daypaw open` to see your day in the browser.
+It says when DayPaw is recording. A small cat appears in your menu bar: click it to open
+your day, pause, or change settings. DayPaw starts by itself at every login.
 
 - **Obsidian:** `daypaw vault "~/My Vault"` sends new notes to your own vault. A vault in
   iCloud Drive, Documents or Desktop needs one more permission; `daypaw setup` helps. You don't
@@ -31,7 +35,7 @@ day, open a new Terminal window and run `daypaw open` to see your day in the bro
 - **Better wording (optional):** with [Ollama](https://ollama.com) and a model
   installed, DayPaw rewords your commit messages on your Mac. It works without it.
 - **Update:** `daypaw update`
-- **Remove:** `daypaw uninstall` removes the program and keeps your data in
+- **Remove:** `daypaw uninstall`, then `brew uninstall daypaw`. Your data stays in
   `~/Library/Application Support/DayPaw` and `~/DayPaw Vault`. Delete those folders to
   remove everything, and switch Python off again under Accessibility.
 - **Something wrong?** `daypaw status` shows what is missing, and `daypaw setup` walks
@@ -39,8 +43,15 @@ day, open a new Terminal window and run `daypaw open` to see your day in the bro
   [Issues](https://github.com/m-scudder/daypaw/issues). They are public: `daypaw status`
   contains app names and folder paths but no window titles, so check it before pasting.
 
-The code goes to `~/.daypaw/app`. To run it from a git checkout instead, use
-`python3 -m daypaw install` there and update with `git pull`.
+**Installed with the older `curl` command?** Move to Homebrew and keep your data, settings and
+permissions:
+
+```
+brew install m-scudder/tap/daypaw && "$(brew --prefix)/bin/daypaw" setup
+```
+
+To run DayPaw from a git checkout instead, use `python3 -m daypaw install` there and update
+with `git pull`.
 
 ## Everyday use
 
@@ -56,7 +67,9 @@ daypaw digest                # the day's facts as text, to read or paste anywher
 daypaw export                # write daily and weekly notes (runs every 30 min)
 daypaw export --date yesterday   # rewrite one day's note
 daypaw cat on / off / now / demo  # a small desktop cat with four moods
+daypaw menu on / off         # the cat in the menu bar
 daypaw pause / daypaw resume # stop and restart recording
+daypaw pause --for 60        # stop for an hour
 daypaw status                # running? paused? permissions OK?
 daypaw setup                 # check permissions and help with what's missing
 daypaw vault ~/Notes         # keep the notes in another folder
@@ -71,7 +84,7 @@ daypaw install / uninstall   # start at login (on by default after install)
 | Data folder | `~/Library/Application Support/DayPaw` | `%APPDATA%\DayPaw` |
 | Database | `daypaw.db` (SQLite, times in UTC) | same |
 | Settings | `config.json` (created automatically) | same |
-| Pause switch | a file named `pause` in the data folder | same |
+| Pause switch | a file named `pause` in the data folder; it may hold the time to start again | same |
 
 ### config.json
 
@@ -192,7 +205,20 @@ once the week is over, or right away when you run `daypaw week`.
 - The folder can be changed with `"accivelle": {"folder": "DayPaw"}` in
   `config.json`. The address is fixed in `daypaw/netguard.py`.
 
-## The cat (macOS)
+## The menu bar cat (macOS)
+
+The icon shows how DayPaw is doing: awake while recording, asleep while paused, and with a
+"!" when something needs you. Its menu shows today's active time and can:
+
+- open today, the latest weekly recap or your notes folder
+- pause for an hour, or until you resume
+- open `daypaw setup` when something is wrong ("Fix This…")
+- turn the desktop cat on or off
+- hide the icon (`daypaw menu on` brings it back)
+
+It reads only counts, times and problem flags, never app names or titles, and has no network code.
+
+## The desktop cat (macOS)
 
 `daypaw cat on` starts a small cat at the bottom right of the screen. It has four
 moods; `daypaw cat demo` shows them all.
@@ -210,7 +236,7 @@ moods; `daypaw cat demo` shows them all.
 - With Reduce Motion on, it fades in and out instead of walking.
 - It asks macOS to stay out of screenshots and screen sharing, but some apps
   may still show it. Use `daypaw cat off` before presenting.
-- It is built from `daypaw/cat.swift`, which needs Apple's command line tools.
+- Both cats are built on your Mac from `daypaw/cat.swift` and `daypaw/menu.swift`.
 
 ## Coding and web detail
 
@@ -269,8 +295,8 @@ the front window's open file is in: the repository's folder, not the file's path
   Ollama "cloud" models, which forward prompts to ollama.com. If Ollama isn't
   running, DayPaw starts `ollama serve` on 127.0.0.1 for that one request and
   stops it afterwards.
-- `daypaw update` hands over to `install.sh`, which downloads the new version from
-  GitHub. It runs only when you ask, and sends nothing about you.
+- `daypaw update` hands over to Homebrew (or `install.sh`), which downloads the new version
+  from GitHub. It runs only when you ask, and sends nothing about you.
 - `sync` runs in its own process and may connect only to Accivelle, on port 443,
   at addresses looked up before the guard starts. `connect` may also use
   `127.0.0.1`, where the browser returns after you approve.
