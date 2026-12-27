@@ -4,7 +4,7 @@ import unittest
 from datetime import date
 
 from daypaw.config import Config, parse_config
-from daypaw.privacy import HIDDEN, PRIVATE_TITLE, clean
+from daypaw.privacy import HIDDEN, PRIVATE_PAGE, PRIVATE_TITLE, clean
 from daypaw.report import SYSTEM_PROMPT, build_day_report, build_summary_prompt, format_today
 from daypaw.store import Store
 from tests.fakes import UTC, ts
@@ -41,6 +41,31 @@ class CleanTests(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(clean(app, title, "u"), (title, "u"))
 
+    def test_bank_payment_and_insurance_pages(self):
+        for title, url in [
+            ("Accounts", "https://netbanking.hdfcbank.com/x"), ("Welcome", "https://www.onlinesbi.sbi.bank.in/a"),
+            ("Home", "https://secure.chase.com/web"), ("Renewal", "https://healthrenewal.policybazaar.com/p"),
+            ("Pay", "https://pay.shop.example/1"), ("Checkout", "https://checkout.stripe.com/c/pay"),
+            ("", "https://www.paypal.com/myaccount"), ("Payment Gateway - Google Chrome – Sam", ""),
+            ("secureacme-acs2.acme.bank.in/v1/acs/creq/L/8888/c326 - Google Chrome – Sam", ""),
+            ("Verify", "https://secure-acs.example.net/v1/acs/creq")]:
+            with self.subTest(title=title, url=url):
+                self.assertEqual(clean("Google Chrome", title, url), (PRIVATE_PAGE, ""))
+
+    def test_work_about_payments_is_kept(self):
+        for app, title, url in [
+            ("Google Chrome", "Idempotent requests", "https://docs.stripe.com/api"),
+            ("Google Chrome", "Payments", "https://dashboard.stripe.com/test/payments"),
+            ("Google Chrome", "Payments latency | Grafana", "https://grafana.acme.example/d/pay"),
+            ("Google Chrome", "Add payment gateway by sam · Pull Request #4", "https://github.com/acme/shop/pull/4"),
+            ("Google Chrome", "Checkout", "http://localhost:3000/checkout"),
+            ("Google Chrome", "Seed bank research", "https://databank.example.org/x"),
+            ("Google Chrome", "Insurance plan - Google Docs", "https://docs.google.com/document/d/1/edit"),
+            ("Google Chrome", "Likewise", "https://www.likewise.com/"),
+            ("Code", "payment gateway", "")]:
+            with self.subTest(url=url):
+                self.assertEqual(clean(app, title, url), (title, url))
+
     def test_terminal_settings_are_dropped(self):
         self.assertEqual(clean("Terminal", ENV)[0], "site — esbuild ◂ npm exec deploy --name shop — 170×50")
         self.assertEqual(clean("iTerm2", "API_KEY=abc ./run")[0], "")
@@ -72,6 +97,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(r.active_seconds, 1200)
         hidden = build_day_report(s, parse_config({"excluded_title_keywords": ["incognito"]}), DAY, UTC)
         self.assertEqual(hidden.active_seconds, 600)  # exclusions still see the original title
+        self.assertNotIn(PRIVATE_TITLE, build_summary_prompt(r, UTC))
 
     def test_personal_sites_stay_in_the_note_but_not_in_the_prompt(self):
         s = Store(":memory:")
