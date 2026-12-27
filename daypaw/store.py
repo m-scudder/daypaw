@@ -89,6 +89,12 @@ class Store:
         ).fetchall()
         return [Session(r[0], from_iso(r[1]), from_iso(r[2]), r[3], r[4], r[5], r[6]) for r in rows]
 
+    def active_seconds(self, start: int, end: int) -> int:
+        """Active time of the sessions that started in [start, end). Sessions never cross midnight."""
+        return int(self.conn.execute(
+            "SELECT COALESCE(SUM(strftime('%s', end_utc) - strftime('%s', start_utc)), 0) FROM sessions "
+            "WHERE state = 'active' AND start_utc >= ? AND start_utc < ?", (to_iso(start), to_iso(end))).fetchone()[0])
+
     def all_sessions(self) -> list[Session]:
         rows = self.conn.execute(
             "SELECT id, start_utc, end_utc, app, title, state, url FROM sessions ORDER BY start_utc, id"

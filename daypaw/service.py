@@ -17,10 +17,23 @@ LABEL = f"{_LABELS}.recorder"
 EXPORT_LABEL = f"{_LABELS}.export"
 SYNC_LABEL = f"{_LABELS}.accivelle"
 CAT_LABEL = f"{_LABELS}.cat"
+MENU_LABEL = f"{_LABELS}.menu"
+OPEN_LABEL = f"{_LABELS}.open"
 XCRUN = "/usr/bin/xcrun"
 EXPORT_INTERVAL = 1800  # seconds between note exports
 LAUNCHCTL = "/bin/launchctl"
+
+
+def _brew_root(root: Path) -> Optional[Path]:
+    """Homebrew keeps each version in its own folder; its opt link always leads to the current one."""
+    if root.name == "libexec" and len(root.parents) > 3 and root.parents[1].name == "daypaw" and root.parents[2].name == "Cellar":
+        return root.parents[3] / "opt" / "daypaw" / "libexec"
+    return None
+
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+BREW_ROOT = _brew_root(PROJECT_ROOT)
+PROJECT_ROOT = BREW_ROOT or PROJECT_ROOT
 PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"  # added by DayPaw'
 
 
@@ -88,13 +101,17 @@ def mac_plist_path(label: str = LABEL) -> Path:
 
 
 def build_plist(python: str, data_dir: Path) -> bytes:
+    from . import __version__
+
     return plistlib.dumps({
         "Label": LABEL,
         "ProgramArguments": [python, "-m", "daypaw", "--data-dir", str(data_dir), "run"],
         "WorkingDirectory": str(PROJECT_ROOT),
-        "EnvironmentVariables": {"PYTHONPATH": str(PROJECT_ROOT), "PYTHONUNBUFFERED": "1"},
+        "EnvironmentVariables": {"PYTHONPATH": str(PROJECT_ROOT), "PYTHONUNBUFFERED": "1",
+                                 "DAYPAW_VERSION": __version__},
         "RunAtLoad": True,
-        "KeepAlive": True,
+        # `brew uninstall` can't stop this job, so without its files it stays quiet.
+        "KeepAlive": {"PathState": {str(BREW_ROOT): True}} if BREW_ROOT else True,
         "ThrottleInterval": 10,
         "ProcessType": "Interactive",
         "StandardOutPath": str(data_dir / "launchd.out"),
@@ -169,12 +186,14 @@ def build_cat_plist(binary: Path, status_path: Path, sync_path: Path, every: int
     })
 
 
-def start_cat(paths, every: int, stretch: int) -> Path:
-    """Build the cat from source, then run it now and at every login."""
-    binary = paths.root / "daypaw-cat"
-    fresh = binary.with_name("daypaw-cat.new")
+def _build(name: str, paths) -> Path:
+    """The program for the desktop or menu bar cat: Homebrew has built it already, else build it now."""
+    if BREW_ROOT:
+        return BREW_ROOT / f"daypaw-{name}"
+    binary = paths.root / f"daypaw-{name}"
+    fresh = binary.with_name(f"daypaw-{name}.new")
     try:
-        res = subprocess.run([XCRUN, "swiftc", "-O", "-o", str(fresh), str(Path(__file__).with_name("cat.swift"))],
+        res = subprocess.run([XCRUN, "swiftc", "-O", "-o", str(fresh), str(Path(__file__).with_name(f"{name}.swift"))],
                              capture_output=True, text=True)
         if res.returncode != 0:
             raise RuntimeError("Could not build the cat. It needs Apple's command line tools "
@@ -182,7 +201,72 @@ def start_cat(paths, every: int, stretch: int) -> Path:
         os.replace(fresh, binary)
     finally:
         fresh.unlink(missing_ok=True)
-    return _load_agent(CAT_LABEL, build_cat_plist(binary, paths.status, paths.accivelle, every, stretch))
+    return binary
+
+
+def start_cat(paths, every: int, stretch: int) -> Path:
+    """Run the desktop cat now and at every login."""
+    return _load_agent(CAT_LABEL, build_cat_plist(_build("cat", paths), paths.status, paths.accivelle, every, stretch))
+
+
+def _refresh_cat(paths) -> None:
+    """After an update, a cat that is here gets the new program and keeps its settings."""
+    plist = mac_plist_path(CAT_LABEL)
+    if plist.exists():
+        args = plistlib.loads(plist.read_bytes())["ProgramArguments"]
+        start_cat(paths, *(int(args[args.index(name) + 1]) for name in ("--every", "--stretch")))
+
+
+def build_menu_plist(binary: Path, python: str, data_dir: Path) -> bytes:
+    return plistlib.dumps({
+        "Label": MENU_LABEL,
+        "ProgramArguments": [str(binary), "--python", python, "--root", str(PROJECT_ROOT),
+                             "--data", str(data_dir), "--labels", _LABELS],
+        "RunAtLoad": True,
+        "KeepAlive": {"SuccessfulExit": False},
+        "ProcessType": "Interactive",
+        "LimitLoadToSessionType": "Aqua",
+    })
+
+
+def build_open_plist(python: str, data_dir: Path) -> bytes:
+    """Shows what the menu asked for. launchd starts it, so macOS checks Python's permissions, not the menu's."""
+    return plistlib.dumps({
+        "Label": OPEN_LABEL,
+        "ProgramArguments": [python, "-m", "daypaw", "--data-dir", str(data_dir), "show"],
+        "WorkingDirectory": str(PROJECT_ROOT),
+        "EnvironmentVariables": {"PYTHONPATH": str(PROJECT_ROOT), "PYTHONUNBUFFERED": "1"},
+        "ProcessType": "Interactive",
+        "StandardErrorPath": str(data_dir / "open.err"),
+    })
+
+
+def command_path() -> Path:
+    return BREW_ROOT.parent / "bin" / "daypaw" if BREW_ROOT else Path.home() / ".local" / "bin" / "daypaw"
+
+
+def start_menu(paths) -> Path:
+    """The cat in the menu bar, now and at every login."""
+    binary = _build("menu", paths)
+    setup = paths.root / "setup.command"  # opened in Terminal by the menu's "Fix This"
+    setup.write_text(f'#!/bin/sh\nexec "{command_path()}" --data-dir "{paths.root}" setup\n', encoding="utf-8")
+    setup.chmod(0o700)
+    _load_agent(OPEN_LABEL, build_open_plist(sys.executable, paths.root))
+    paths.menu_off.unlink(missing_ok=True)
+    return _load_agent(MENU_LABEL, build_menu_plist(binary, sys.executable, paths.root))
+
+
+def stop_menu() -> list[str]:
+    return _unload_agent(MENU_LABEL) + _unload_agent(OPEN_LABEL)
+
+
+def installed_copy() -> dict:
+    """The code folder and version the login item runs, or {}."""
+    try:
+        plist = plistlib.loads(mac_plist_path().read_bytes())
+        return {"root": plist["WorkingDirectory"], "version": plist["EnvironmentVariables"].get("DAYPAW_VERSION")}
+    except (OSError, KeyError, plistlib.InvalidFileException):
+        return {}
 
 
 def stop_cat() -> list[str]:
@@ -297,14 +381,41 @@ def install_launcher(python: str) -> Optional[Path]:
     return target
 
 
+def _remove_launcher() -> list[str]:
+    launcher = Path.home() / ".local" / "bin" / "daypaw"
+    if not launcher.exists() or "DayPaw command-line launcher" not in launcher.read_text(errors="replace"):
+        return []
+    launcher.unlink()
+    return [f"Removed {launcher}"] + remove_from_path()
+
+
+def _remove_app() -> list[str]:
+    app = installed_app()
+    if not app.is_dir() or (app / ".git").exists():
+        return []
+    shutil.rmtree(app.parent, ignore_errors=True)
+    return [f"Removed {app.parent}"]
+
+
 def install_mac(data_dir: Path) -> list[str]:
-    python = sys.executable
+    from .paths import Paths
+
+    python, paths = sys.executable, Paths(data_dir)
     plist = _load_agent(LABEL, build_plist(python, data_dir))
     notes = [f"Recorder installed as a login item: {plist}"]
     export = _load_agent(EXPORT_LABEL, build_export_plist(python, data_dir))
     notes.append(f"Notes are written every {EXPORT_INTERVAL // 60} minutes: {export}")
     if mac_plist_path(SYNC_LABEL).exists():  # only there once `daypaw connect` has succeeded
         notes.append(f"Accivelle sync runs every {EXPORT_INTERVAL // 60} minutes: {start_sync(data_dir)}")
+    try:
+        _refresh_cat(paths)
+        if not paths.menu_off.exists():
+            start_menu(paths)
+            notes.append("The cat in your menu bar opens DayPaw's menu")
+    except (RuntimeError, ValueError) as e:  # recording matters more than a cat
+        notes.append(f"No cat for now: {e}")
+    if BREW_ROOT:  # Homebrew has its own command; an older copy's would hide it
+        return notes + _remove_launcher() + _remove_app()
     launcher = install_launcher(python)
     if launcher:
         notes.append(f"Command installed: {launcher} (run `daypaw open`)")
@@ -314,16 +425,12 @@ def install_mac(data_dir: Path) -> list[str]:
 
 
 def uninstall_mac() -> list[str]:
-    notes = _unload_agent(LABEL) + _unload_agent(EXPORT_LABEL) + _unload_agent(SYNC_LABEL) + stop_cat()
-    launcher = Path.home() / ".local" / "bin" / "daypaw"
-    if launcher.exists() and "DayPaw command-line launcher" in launcher.read_text(errors="replace"):
-        launcher.unlink()
-        notes.append(f"Removed {launcher}")
-        notes += remove_from_path()
-    app = installed_app()
-    if app.is_dir() and not (app / ".git").exists() and PROJECT_ROOT == app.resolve():
-        shutil.rmtree(app.parent, ignore_errors=True)
-        notes.append(f"Removed {app.parent}")
+    notes = stop_menu() + _unload_agent(LABEL) + _unload_agent(EXPORT_LABEL) + _unload_agent(SYNC_LABEL) + stop_cat()
+    notes += _remove_launcher()
+    if PROJECT_ROOT == installed_app().resolve():
+        notes += _remove_app()
+    if BREW_ROOT:
+        notes.append("To remove the program too: brew uninstall daypaw")
     return notes or ["DayPaw was not installed."]
 
 

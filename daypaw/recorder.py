@@ -26,6 +26,7 @@ from .adapters.base import PROBLEM_HELP, Adapter, AdapterError, problem_help
 from .config import ConfigError, ConfigWatcher
 from .models import ACTIVE
 from .store import Store
+from .timeutil import day_bounds, local_date
 from .tracker import Tracker
 
 TICK_SECONDS = 5
@@ -55,6 +56,7 @@ class Recorder:
         clock: Callable[[], float] = time.time,
         tz=None,
         log: Callable[[str], None] = _stderr_log,
+        code: Optional[Path] = None,
     ):
         self.adapter = adapter
         self.store = store
@@ -62,6 +64,11 @@ class Recorder:
         self.pause_path = Path(pause_path)
         self.status_path = Path(status_path) if status_path else None
         self.clock = clock
+        self.tz = tz
+        self._active: Optional[tuple] = None
+        self.code = code  # the link to the current version, when there is one
+        self._code = os.path.realpath(code) if code else None
+        self._gone: Optional[float] = None
         self.log = log
         self.tracker = Tracker(store, tz=tz, lock_apps=getattr(adapter, "lock_apps", ()))
         self._reported: set[str] = set()
@@ -96,7 +103,7 @@ class Recorder:
         return result
 
     def _tick(self, now: int) -> str:
-        if self.pause_path.exists():
+        if self._paused(now):
             self.tracker.interrupt()
             self._report_once("paused", f"Paused: '{self.pause_path.name}' file exists. Recording nothing.")
             return PAUSED
@@ -139,6 +146,29 @@ class Recorder:
         self._count_gap(sample, now)
         return RECORDED
 
+    def _paused(self, now: int) -> bool:
+        """The pause file can hold the time when recording starts again."""
+        try:
+            until = self.pause_path.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            return False
+        except (OSError, ValueError):
+            return True
+        try:
+            over = bool(until) and now >= float(until)
+        except ValueError:
+            return True
+        if over:
+            self.pause_path.unlink(missing_ok=True)
+        return not over
+
+    def _today(self, now: int) -> tuple:
+        """(day, active seconds), looked up once a minute."""
+        day = local_date(now, self.tz)
+        if self._active is None or self._active[0] != day.isoformat() or now - self._active[2] >= 60:
+            self._active = (day.isoformat(), self.store.active_seconds(*day_bounds(day, self.tz)), now)
+        return self._active[:2]
+
     def _note_input(self, now: int, idle_seconds: float) -> None:
         """Only times are kept, so excluded apps count as work without being recorded."""
         last = now - int(idle_seconds)
@@ -173,7 +203,10 @@ class Recorder:
     def _write_status(self, now: int, result: str) -> None:
         if not self.status_path:
             return
+        day, active = self._today(now)
         status = {
+            "active_day": day,
+            "active_today": active,
             "pid": os.getpid(),
             "last_tick_utc": now,
             "last_result": result,
@@ -194,11 +227,25 @@ class Recorder:
         except OSError:
             pass
 
+    def outdated(self, now: float) -> str:
+        """Why to stop: Homebrew put another version in place (launchd then starts it) or removed DayPaw."""
+        if not self.code:
+            return ""
+        if os.path.exists(self.code):
+            self._gone = None
+            return "DayPaw was updated; starting the new version." if os.path.realpath(self.code) != self._code else ""
+        if self._gone is None:
+            self._gone = now
+        return "DayPaw was removed; stopping." if now - self._gone >= 60 else ""  # an upgrade takes a moment
+
     def run(self, interval: float = TICK_SECONDS, should_stop: Callable[[], bool] = lambda: False) -> None:
         self.log("DayPaw recorder started (offline; no network access).")
         try:
             while not should_stop():
                 started = time.monotonic()
+                if reason := self.outdated(started):
+                    self.log(reason)
+                    break
                 try:
                     self.tick()
                 except Exception as e:  # keep recording; never log values

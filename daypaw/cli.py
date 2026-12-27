@@ -73,7 +73,7 @@ def cmd_run(args, paths: Paths) -> int:
     from .config import ConfigWatcher
     from .gitwork import ProjectFinder
     from .recorder import Recorder
-    from .service import AlreadyRunning, SingleInstance
+    from .service import BREW_ROOT, AlreadyRunning, SingleInstance
     from .store import Store
 
     log = _file_logger(paths.log)
@@ -98,7 +98,7 @@ def cmd_run(args, paths: Paths) -> int:
         signal.signal(signal.SIGINT, _stop)
         store = Store(paths.db)
         recorder = Recorder(adapter, store, ConfigWatcher(paths.config), paths.pause,
-                            status_path=paths.status, log=log)
+                            status_path=paths.status, log=log, code=BREW_ROOT)
         recorder.run(interval=args.interval, should_stop=lambda: stop["flag"])
         store.close()
         return 0
@@ -517,9 +517,78 @@ def cmd_cat(args, paths: Paths) -> int:
     return 0
 
 
+def cmd_menu(args, paths: Paths) -> int:
+    if sys.platform != "darwin":
+        raise SystemExit("daypaw: the menu bar cat lives on macOS only")
+    from . import service
+
+    netguard.install(netguard.OFFLINE, [service.LAUNCHCTL, service.XCRUN])
+    if args.action == "off":
+        paths.menu_off.touch()
+        print("The menu bar cat is hidden." if service.stop_menu() else "The menu bar cat wasn't here.")
+        return 0
+    try:
+        service.start_menu(paths)
+    except RuntimeError as e:
+        _say(f"daypaw: {e}")
+        return 1
+    print("The cat is in your menu bar. Click it for DayPaw's menu.")
+    return 0
+
+
+def cmd_show(args, paths: Paths) -> int:
+    """For the menu bar cat: show what it left in open.txt. Nobody sees a Terminal, so problems become a page."""
+    import contextlib
+    import io
+    import subprocess
+    from types import SimpleNamespace
+
+    try:
+        what = paths.wanted.read_text(encoding="utf-8").strip()
+    except OSError:
+        what = "today"
+    if what == "folder":
+        netguard.install(netguard.OFFLINE, ["/usr/bin/open"])
+        folder = _notes_folder(paths)
+        if folder.is_dir():
+            return subprocess.run(["/usr/bin/open", str(folder)]).returncode
+        said = "There are no notes yet. DayPaw writes the first one within 30 minutes of recording."
+    else:
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                if cmd_open(SimpleNamespace(date=None, week=what == "week", no_open=False), paths) == 0:
+                    return 0
+            said = out.getvalue()
+        except SystemExit as e:
+            said = str(e.code).replace("daypaw: ", "", 1)
+    from .page import page
+
+    pages = paths.root / "pages"
+    pages.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = pages / "message.html"
+    target.write_text(page(f"\n---\n# Nothing to show yet\n\n{said.strip()}\n"), encoding="utf-8")
+    target.chmod(0o600)
+    return subprocess.run(["/usr/bin/open", str(target)]).returncode
+
+
+def _paused_until(paths: Paths) -> str:
+    try:
+        return time.strftime(" until %H:%M", time.localtime(float(paths.pause.read_text(encoding="utf-8"))))
+    except (OSError, ValueError, OverflowError):
+        return ""
+
+
 def cmd_pause(args, paths: Paths) -> int:
     netguard.install(netguard.OFFLINE)
-    paths.pause.touch()
+    minutes = getattr(args, "minutes", None)
+    if minutes is not None:
+        if not 0 < minutes <= 7 * 24 * 60:
+            raise SystemExit("daypaw: --for must be between 1 minute and a week (10080)")
+        paths.pause.write_text(str(int(time.time() + minutes * 60)), encoding="utf-8")
+        print(f"Paused{_paused_until(paths)}. Run `daypaw resume` to continue sooner.")
+        return 0
+    paths.pause.write_text("", encoding="utf-8")
     print(f"Paused. DayPaw records nothing while {paths.pause} exists. Run `daypaw resume` to continue.")
     return 0
 
@@ -546,7 +615,7 @@ def cmd_status(args, paths: Paths) -> int:
     print(f"Recorder:      {'running' if running else 'not running'}")
     if sys.platform == "darwin":
         print(f"Login item:    {'installed' if mac_is_loaded() else 'not installed (run: daypaw install)'}")
-    print(f"Paused:        {'yes' if paths.pause.exists() else 'no'}")
+    print(f"Paused:        {'yes' + _paused_until(paths) if paths.pause.exists() else 'no'}")
     try:
         from .config import load_config
 
@@ -641,7 +710,7 @@ def cmd_install(args, paths: Paths) -> int:
     from . import service
 
     if sys.platform == "darwin":
-        netguard.install(netguard.OFFLINE, [service.LAUNCHCTL])
+        netguard.install(netguard.OFFLINE, [service.LAUNCHCTL, service.XCRUN])
         if not service.mac_plist_path(service.SYNC_LABEL).exists():
             _forget_accivelle(paths)
         notes = service.install_mac(paths.root)
@@ -667,8 +736,17 @@ def cmd_setup(args, paths: Paths) -> int:
     if sys.platform != "darwin":
         print("Nothing to set up on this platform.")
         return 0
-    netguard.install(netguard.OFFLINE, ["/usr/bin/open", service.LAUNCHCTL])
+    netguard.install(netguard.OFFLINE, ["/usr/bin/open", service.LAUNCHCTL, service.XCRUN])
     import subprocess
+
+    if service.BREW_ROOT and (not service.mac_is_loaded() or service.installed_copy()
+                              != {"root": str(service.PROJECT_ROOT), "version": __version__}):
+        print("Starting DayPaw…", flush=True)  # Homebrew can't add login items itself
+        try:
+            cmd_install(args, paths)
+        except RuntimeError as e:
+            _say(f"daypaw: {e}")
+            return 1
 
     def reading() -> Optional[dict]:
         """The recorder's latest state, once it has made a reading since setup started."""
@@ -764,6 +842,11 @@ def cmd_update(args, paths: Paths) -> int:
     """Hand over to install.sh, a separate program, so DayPaw's own code never downloads anything."""
     from . import service
 
+    if service.BREW_ROOT:
+        brew = service.BREW_ROOT.parents[2] / "bin" / "brew"
+        sys.stdout.flush()
+        os.execv("/bin/sh", ["/bin/sh", "-c", '"$1" update && "$1" upgrade daypaw && exec "$2" setup', "daypaw",
+                             str(brew), str(service.command_path())])
     script = service.PROJECT_ROOT / "install.sh"
     if sys.platform != "darwin" or service.PROJECT_ROOT != service.installed_app().resolve() or not script.exists():
         print(f"This copy runs from {service.PROJECT_ROOT}. Update it there with git pull, then run `daypaw install`.")
@@ -929,7 +1012,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="minutes of work before it suggests a break (default 90, 0 for never)")
     c.add_argument("--every", type=float, default=2, help="least minutes between visits (default 2)")
     c.set_defaults(func=cmd_cat)
-    sub.add_parser("pause", help="stop recording until `resume`").set_defaults(func=cmd_pause)
+    m = sub.add_parser("menu", help="macOS: the cat in the menu bar (on after install)")
+    m.add_argument("action", choices=["on", "off"])
+    m.set_defaults(func=cmd_menu)
+    sub.add_parser("show").set_defaults(func=cmd_show)  # for the menu bar cat
+    z = sub.add_parser("pause", help="stop recording until `resume`")
+    z.add_argument("--for", dest="minutes", type=float, metavar="MINUTES", help="start again by itself after this long")
+    z.set_defaults(func=cmd_pause)
     sub.add_parser("resume", help="continue recording").set_defaults(func=cmd_resume)
     sub.add_parser("status", help="is the recorder running, permissions").set_defaults(func=cmd_status)
     sub.add_parser("check", help="test OS permissions with one reading (values not shown)").set_defaults(func=cmd_check)

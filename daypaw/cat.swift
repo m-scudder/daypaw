@@ -227,9 +227,14 @@ final class Cat: NSObject, NSApplicationDelegate {
     init(status: URL, sync: URL?, every: Double, stretchAfter: Double, patience: Double) {
         self.status = status; self.sync = sync; self.every = every; self.stretchAfter = stretchAfter; self.patience = patience
     }
+    let binary = CommandLine.arguments[0]
+    lazy var born = Cat.stamp(binary)
+    var missing = 0
+    static func stamp(_ path: String) -> UInt64? { (try? FileManager.default.attributesOfItem(atPath: (path as NSString).resolvingSymlinksInPath))?[.systemFileNumber] as? UInt64 }
     var now: Double { ProcessInfo.processInfo.systemUptime }  // stands still while the Mac sleeps
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        _ = born
         on(SIGUSR1) { $0.visit(.logged) }                                    // daypaw cat now
         on(SIGUSR2) { $0.demo = [.logged, .stretch, .nap, .worried("Not recording")]; $0.next() }  // daypaw cat demo
         let poll = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.look() }
@@ -258,6 +263,8 @@ final class Cat: NSObject, NSApplicationDelegate {
     }
 
     func look() {
+        if let file = Cat.stamp(binary) { missing = 0; if file != born { exit(1) } }  // updated: launchd starts the new one
+        else { missing += 1; if missing > 30 { exit(0) } }  // removed
         guard let s = readJSON(status) else { return }
         let count = s["activities_logged"] as? Int, before = seen, result = s["last_result"] as? String
         seen = count

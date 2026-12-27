@@ -1,0 +1,15 @@
+#!/bin/bash
+# The `daypaw` command of a Homebrew install. The formula fills in @ROOT@.
+root="@ROOT@"
+plist="$HOME/Library/LaunchAgents/${DAYPAW_LABEL:-com.daypaw}.recorder.plist"
+# The Python DayPaw already uses comes first: macOS gave its permissions to that one.
+# Then Apple's own, whose permissions survive updates; Homebrew's lose them with every new version.
+used="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$plist" 2>/dev/null)"
+for python in "$used" /Library/Developer/CommandLineTools/usr/bin/python3 /usr/bin/python3 "${root%/opt/*}/bin/python3"; do
+    if [ -x "$python" ] && "$python" -c 'import sqlite3, sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+        # Not `-m daypaw`: that would look for code in the current folder before DayPaw's own.
+        PYTHONPATH="$root" exec "$python" -c "import sys; sys.path.pop(0); from daypaw.cli import main; sys.exit(main())" "$@"
+    fi
+done
+echo "daypaw: Python 3.9 or later wasn't found. Run: xcode-select --install" >&2
+exit 1
