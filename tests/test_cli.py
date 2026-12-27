@@ -95,7 +95,42 @@ class CatTests(unittest.TestCase):
 
         p = plistlib.loads(service.build_cat_plist(Path("/d/daypaw-cat"), Path("/d/status.json"), Path("/d/accivelle.json"), 120, 5400))
         self.assertEqual(p["ProgramArguments"], ["/d/daypaw-cat", "--status", "/d/status.json", "--sync", "/d/accivelle.json",
-                                                 "--every", "120", "--stretch", "5400"])
+                                                 "--every", "120", "--stretch", "5400", "--labels", service._LABELS])
+
+    def test_corner_is_kept_after_an_update(self):
+        import plistlib
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from daypaw import service
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plist = Path(tmp) / "cat.plist"
+            for corner in (True, False):
+                data = service.build_cat_plist(Path("/d/cat"), Path("/d/s"), Path("/d/a"), 60, 0, corner)
+                self.assertEqual("--corner" in plistlib.loads(data)["ProgramArguments"], corner)
+                plist.write_bytes(data)
+                with mock.patch.object(service, "mac_plist_path", return_value=plist), \
+                        mock.patch.object(service, "start_cat") as start:
+                    service._refresh_cat("paths")
+                start.assert_called_once_with("paths", 60, 0, corner=corner)
+
+    def test_open_job_stays_while_either_cat_is_here(self):
+        from unittest import mock
+        from daypaw import service
+
+        for stop, other in ((service.stop_menu, service.CAT_LABEL), (service.stop_cat, service.MENU_LABEL)):
+            for here in (True, False):
+                asked = []
+
+                def plist_path(label=service.LABEL):
+                    asked.append(label)
+                    return mock.Mock(exists=lambda: here)
+
+                with mock.patch.object(service, "mac_plist_path", plist_path), \
+                        mock.patch.object(service, "_unload_agent", side_effect=lambda label: [label]):
+                    self.assertEqual(service.OPEN_LABEL in stop(), not here)
+                self.assertEqual(asked, [other])
 
     def test_cat_source_has_no_network_or_database_code(self):
         from pathlib import Path

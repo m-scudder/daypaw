@@ -173,12 +173,14 @@ def stop_sync() -> list[str]:
     return _unload_agent(SYNC_LABEL)
 
 
-def build_cat_plist(binary: Path, status_path: Path, sync_path: Path, every: int, stretch: int) -> bytes:
+def build_cat_plist(binary: Path, status_path: Path, sync_path: Path, every: int, stretch: int,
+                    corner: bool = False) -> bytes:
     """The desktop cat: watches status.json and visits when something new is logged."""
     return plistlib.dumps({
         "Label": CAT_LABEL,
         "ProgramArguments": [str(binary), "--status", str(status_path), "--sync", str(sync_path),
-                             "--every", str(every), "--stretch", str(stretch)],
+                             "--every", str(every), "--stretch", str(stretch),
+                             "--labels", _LABELS] + (["--corner"] if corner else []),
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},
         "ProcessType": "Interactive",
@@ -204,9 +206,12 @@ def _build(name: str, paths) -> Path:
     return binary
 
 
-def start_cat(paths, every: int, stretch: int) -> Path:
+def start_cat(paths, every: int, stretch: int, corner: bool = False) -> Path:
     """Run the desktop cat now and at every login."""
-    return _load_agent(CAT_LABEL, build_cat_plist(_build("cat", paths), paths.status, paths.accivelle, every, stretch))
+    binary = _build("cat", paths)
+    if not mac_is_loaded(OPEN_LABEL):  # for its Open Today; the menu bar cat shares it
+        _load_agent(OPEN_LABEL, build_open_plist(sys.executable, paths.root))
+    return _load_agent(CAT_LABEL, build_cat_plist(binary, paths.status, paths.accivelle, every, stretch, corner))
 
 
 def _refresh_cat(paths) -> None:
@@ -214,7 +219,8 @@ def _refresh_cat(paths) -> None:
     plist = mac_plist_path(CAT_LABEL)
     if plist.exists():
         args = plistlib.loads(plist.read_bytes())["ProgramArguments"]
-        start_cat(paths, *(int(args[args.index(name) + 1]) for name in ("--every", "--stretch")))
+        start_cat(paths, *(int(args[args.index(name) + 1]) for name in ("--every", "--stretch")),
+                  corner="--corner" in args)
 
 
 def build_menu_plist(binary: Path, python: str, data_dir: Path) -> bytes:
@@ -256,8 +262,13 @@ def start_menu(paths) -> Path:
     return _load_agent(MENU_LABEL, build_menu_plist(binary, sys.executable, paths.root))
 
 
+def _stop_open(other: str) -> list[str]:
+    """Both cats open notes through one job, so it stays while the other cat is here."""
+    return [] if mac_plist_path(other).exists() else _unload_agent(OPEN_LABEL)
+
+
 def stop_menu() -> list[str]:
-    return _unload_agent(MENU_LABEL) + _unload_agent(OPEN_LABEL)
+    return _unload_agent(MENU_LABEL) + _stop_open(CAT_LABEL)
 
 
 def installed_copy() -> dict:
@@ -270,7 +281,7 @@ def installed_copy() -> dict:
 
 
 def stop_cat() -> list[str]:
-    return _unload_agent(CAT_LABEL)
+    return _unload_agent(CAT_LABEL) + _stop_open(MENU_LABEL)
 
 
 def call_cat(signal: str) -> bool:
