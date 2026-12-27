@@ -15,7 +15,7 @@ from daypaw.accivelle import (LEFT_ALONE, SENT, AccivelleError, Keychain, Notes,
                               ToolFailed, finished_notes, load_state, sync)
 from daypaw.config import ConfigError, parse_config
 
-D1, D2 = date(2026, 3, 2), date(2026, 3, 3)
+D1, D2, W1 = "2026-03-02", "2026-03-03", "Weekly/2026-W10"
 
 
 def note(status="final", body="Did synthetic work", mine="PRIVATE THOUGHT"):
@@ -85,6 +85,21 @@ class SyncTests(unittest.TestCase):
         self.assertIn("Did synthetic work", text)
         self.assertNotIn("PRIVATE THOUGHT", text)
         self.assertNotIn("My notes", text)
+
+    def test_weekly_notes_go_to_their_own_folder(self):
+        (self.vault / "Weekly").mkdir()
+        self.write(D1, note())
+        self.write(W1, note(body="Whole week"))
+        self.write("Weekly/2026-W11", note(status="in-progress"))
+        self.write("Weekly/2026-W99", note())
+        self.write("Weekly/2026-03-04", note())
+        self.assertEqual(list(self.run_sync()), [D1, W1])
+        self.assertIn("Whole week", self.notes.there[W1][1])
+        self.assertNotIn("PRIVATE THOUGHT", self.notes.there[W1][1])
+        self.assertEqual(Notes(None, None, "DayPaw").path(W1), "DayPaw/Weekly/2026-W10.md")
+        self.notes.there[W1] = ("edited", "my edit")
+        self.write(W1, note(body="Redone"))
+        self.assertEqual(self.run_sync()[W1]["result"], LEFT_ALONE)
 
     def test_today_goes_once_per_summary_then_again_when_final(self):
         def today(summary, details="windows", at="16:10"):

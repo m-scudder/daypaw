@@ -20,6 +20,7 @@ import re
 import subprocess
 import time
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
@@ -257,7 +258,7 @@ def repo_day(repo: str, lo: int, hi: int, run: Runner, emails: Iterable[str] = (
             # Real branches only: tools keep automatic checkpoints in other refs
             # (refs/agents/*, refs/stash...), which are not your commits.
             out = run(repo, ["log", "--branches", "--remotes", "--no-textconv", "--no-ext-diff", "--no-color", "--numstat",
-                             "--no-renames", f"--since=@{lo}", "--date-order", "-n", "500",
+                             "--no-renames", f"--since=@{lo}", "--date-order", "-n", "2000",
                              "--format=%x1e%H%x1f%h%x1f%at%x1f%ae%x1f%s"])
             ignore = [re.compile(p) for p in ignore_subjects]
             seen = set()
@@ -290,6 +291,20 @@ def repo_day(repo: str, lo: int, hi: int, run: Runner, emails: Iterable[str] = (
     return rd
 
 
+MAX_NEW_FILES = 300  # a new folder with more files than this stays one entry
+
+
+def _new_folder_files(repo: str, folder: str, run: Runner) -> list:
+    """git lists a new folder as one entry; these are the files in it (ignored ones left out)."""
+    try:
+        files = [f for f in run(repo, ["ls-files", "--others", "--exclude-standard", "-z", "--", folder]).split("\0") if f]
+    except GitError:
+        return [folder]
+    # .claude/, .vscode/ and the like are put there by tools; .github/ is written by hand
+    files = [f for f in files if not any(p.startswith(".") and p != ".github" for p in f.split("/")[:-1])]
+    return files if len(files) <= MAX_NEW_FILES else [folder]
+
+
 def uncommitted_today(repo: str, lo: int, hi: int, run: Runner) -> list:
     """[(status, path, added, deleted)] for uncommitted files changed during [lo, hi)."""
     try:
@@ -304,11 +319,17 @@ def uncommitted_today(repo: str, lo: int, hi: int, run: Runner) -> list:
                 stats[cols[2]] = (_num(cols[0]), _num(cols[1]))
     except GitError:
         pass
-    out = []
+    entries = []
     for l in lines:
         status, path = (l[:2].strip() or "?"), l[3:].strip().strip('"')
         if " -> " in path:
             path = path.split(" -> ", 1)[1]
+        if status == "??" and path.endswith("/"):
+            entries += [(status, f) for f in _new_folder_files(repo, path, run)]
+        else:
+            entries.append((status, path))
+    out = []
+    for status, path in entries:
         try:
             mtime = os.stat(os.path.join(repo, path)).st_mtime
         except OSError:
@@ -369,19 +390,19 @@ def match_time(repos: list[RepoDay], segments: Iterable[tuple]) -> None:
 
 def for_report(r, config, tz=None, *, cache_path: Optional[Path] = None,
                with_uncommitted: bool = False, run: Optional[Runner] = None,
-               repos: Optional[list[str]] = None) -> list[RepoDay]:
-    """Coding work for a DayReport's day. Exclusions apply: a repository whose path or
+               repos: Optional[list[str]] = None, days: int = 1) -> list[RepoDay]:
+    """Coding work for a DayReport's day (or `days` days from it). Exclusions apply: a repository whose path or
     name matches an excluded title keyword is left out."""
     from .timeutil import day_bounds
 
-    lo, hi = day_bounds(r.day, tz)
+    lo, hi = day_bounds(r.day, tz)[0], day_bounds(r.day + timedelta(days=days - 1), tz)[1]
     try:
-        days = collect(config.git, lo, hi, r.segments, run=run, cache_path=cache_path,
+        found = collect(config.git, lo, hi, r.segments, run=run, cache_path=cache_path,
                        with_uncommitted=with_uncommitted, repos=repos)
     except Exception:
         return []
     keys = config.excluded_title_keywords
-    return [d for d in days if not any(k in d.path.casefold() or k in d.project.casefold() for k in keys)]
+    return [d for d in found if not any(k in d.path.casefold() or k in d.project.casefold() for k in keys)]
 
 
 def collect(settings: dict, lo: int, hi: int, segments: list, *, run: Optional[Runner] = None,

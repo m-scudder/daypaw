@@ -12,8 +12,9 @@ daypaw today                 # active time by app and by title (local time)
 daypaw today --date yesterday --all
 daypaw summarize             # the day's summary, saved to its note
 daypaw summarize --dry-run   # the summary without a model, and exactly what a model would get
+daypaw week                  # recap of the week so far, or of last week on a Monday
 daypaw digest                # the day's facts as text, to read or paste anywhere
-daypaw export                # write daily notes to the Obsidian vault (runs every 30 min)
+daypaw export                # write daily and weekly notes to the Obsidian vault (runs every 30 min)
 daypaw export --date yesterday   # rewrite one day's note
 daypaw connect               # copy finished days to Accivelle (approve once)
 daypaw sync / daypaw disconnect  # send now / stop and forget the sign-in
@@ -51,7 +52,7 @@ DayPaw picks up changes within 5 seconds. While `config.json` is broken, DayPaw
 records nothing rather than risk recording something you excluded.
 
 Always left out, whatever the settings: titles and addresses of private and
-incognito windows, bank, payment and insurance pages (shown only as "Private
+incognito windows, bank, loan, investing, payment and insurance pages (shown only as "Private
 page"), the settings a terminal shows in its title, and passwords,
 keys and tokens DayPaw recognizes in a command. Unusual ones can still get
 through, so exclude any app you'd rather not have recorded.
@@ -66,7 +67,7 @@ DayPaw works out the summary itself, so the times are exact and nothing is guess
 - **Done:** projects with commits that day.
 - **In progress:** projects with uncommitted changes. Having a project open doesn't count.
 - **Also worked on:** documents, meetings, tickets, reviews and pages, with everything
-  about one client or project on one line. Leisure sites, searches, private chats and
+  about one client or project on one line. Leisure sites, trips, searches, private chats and
   email subjects are left out.
 - **Time:** active time and what took the most of it.
 
@@ -74,6 +75,19 @@ A local Ollama model only rewords the commit messages. It gets those messages an
 nothing else, not even the project's name. DayPaw checks each sentence and keeps your
 own wording when one adds a number or name, or skips part of the work. Without Ollama
 you get the same summary with the commit messages as you wrote them.
+
+### Weekly recap
+
+Once a week is over, DayPaw writes `Weekly/2026-W52.md` next to the daily notes, for
+Monday to Sunday: what you finished on each project, what is still uncommitted, what
+else you worked on, where the time went, and one line per day linking to its note.
+It is built like the daily summary and also works without Ollama. The first run
+also fills in the last two weeks.
+
+`daypaw week` writes the recap of the week so far. `--last` redoes the last finished
+week, `--date` picks any other, and `--dry-run` and `--no-save` work as for
+`summarize`. "Still open" shows what is uncommitted when the note is written, so
+redoing an old week can change that part.
 
 ## Obsidian daily notes
 
@@ -107,11 +121,12 @@ Every 30 minutes, and at login, DayPaw writes one note per day to
 notes** ticked and click **Allow**. From then on, a background job copies every
 finished day to `DayPaw/YYYY-MM-DD.md` in Accivelle, every 30 minutes and at login.
 `daypaw summarize` also copies that day right away, today included. The final
-version replaces it after midnight.
+version replaces it after midnight. Weekly notes go to `DayPaw/Weekly/` the same way:
+once the week is over, or right away when you run `daypaw week`.
 
 - **Sent:** the whole finished note: summary, work log, commit messages, and page
   and window titles. The first run also sends the finished days already in the vault.
-- **Not sent:** today's note until you run `daypaw summarize`, anything under `## My notes`, and files
+- **Not sent:** today's or this week's note until you run `daypaw summarize` or `daypaw week`, anything under `## My notes`, and files
   DayPaw didn't write.
 - A note you edit or delete in Accivelle is left alone from then on. An empty note
   that was already there for a day is filled in.

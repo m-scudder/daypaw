@@ -67,6 +67,24 @@ class FactsTests(unittest.TestCase):
                     (9, "Slack", "Ravi (DM) - Acme - Slack"), (9, CHROME, "x - Google Search", "https://www.google.com/search")])
         self.assertEqual(out, "**Time:** 1h 56m active, with little work recorded")
 
+    def test_travel_plans_are_left_out_unless_they_are_the_project(self):
+        rows = [(20, "Claude", "Goa trip plan"), (20, CHROME, "Goa itinerary - Google Docs", "https://docs.google.com/document/d/1/edit")]
+        self.assertNotIn("Goa", text(rows))
+        self.assertIn("trip-planner (20m)", text([(20, "Code", "a.ts — trip-planner")], [repo("trip-planner")]))
+
+    def test_tickets_share_a_line_and_their_prefix_is_not_a_client(self):
+        jira = "https://acme.atlassian.net/browse/PAY-"
+        rows = [(n, CHROME, f"[PAY-{n}] {t} - Jira", jira + str(n)) for n, t in ((9, "Refund button"), (8, "Tax rounding"), (7, "Slow export"))]
+        self.assertIn("- **Tickets** (24m): PAY-9 Refund button, PAY-8 Tax rounding, PAY-7 Slow export\n", text(rows))
+
+    def test_groups_get_the_fuller_name(self):
+        rows = [(9, "Figma", f"Acorn and Oak Launch - {m}") for m in ("March", "April", "May")] + [(9, "Figma", "Launch party")]
+        self.assertIn("- **Acorn and Oak Launch** (27m): April, March, May\n", text(rows).replace("March, April", "April, March"))
+
+    def test_time_line_admits_what_is_unknown(self):
+        out = text([(40, "Editor", "Budget"), (160, "Terminal", "zsh")])
+        self.assertIn("Largest known parts: Budget (40m). The rest had no clear project", out)
+
     def test_merges_imports_and_empty_messages(self):
         rows = [(5, "Code", "x")]
         self.assertIn("Merged dark-mode\n", text(rows, [repo("m", "Merge pull request #8 from acme/feat/dark-mode")]))
